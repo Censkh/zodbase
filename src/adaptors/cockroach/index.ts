@@ -70,17 +70,15 @@ export default class CockroachAdaptor extends PostgresAdaptor {
       ).first?.locality;
     // SHOW TABLES can omit identifier quotes for simple names.
     if (String(locality).replace(/"/g, "") === expected.replace(/"/g, "")) return false;
-    await this.execute(this.setLocalityStatement(table, expected));
+    await this.execute(sql`ALTER TABLE ${table.id} SET LOCALITY ${raw(expected)}`);
     return true;
   }
 
-  override tableSettingStatements(table: Table): Statement[] {
-    const expected = this.tableLocality(table);
-    return expected ? [this.setLocalityStatement(table, expected)] : [];
-  }
-
-  private setLocalityStatement(table: Table, locality: string): Statement {
-    return sql`ALTER TABLE ${table.id} SET LOCALITY ${raw(locality)}`;
+  override createTableStatement(table: Table, name?: string): Statement {
+    const statement = super.createTableStatement(table, name);
+    const locality = this.tableLocality(table);
+    // Create the table and its primary index with the intended locality from the start.
+    return locality ? sql`${statement} LOCALITY ${raw(locality)}` : statement;
   }
 
   /** The table's locality clause, such as `GLOBAL`, or undefined when it sets none. */

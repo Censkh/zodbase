@@ -388,7 +388,7 @@ describe.each(TEST_DATABASE_FACTORIES)("schema sync: $name ($connection)", ({ na
   });
 
   it.skipIf(engine !== "cockroach")(
-    "sets a table's locality only when it differs, from the one read",
+    "creates a table with its locality in one write and changes it only when it differs",
     async () => {
       const { first } = await context.db.execute(sql`SELECT current_database() AS name`);
       await context.db.execute(sql`ALTER DATABASE ${raw(`"${first!.name}"`)} PRIMARY REGION "aws-ap-southeast-1"`);
@@ -399,10 +399,15 @@ describe.each(TEST_DATABASE_FACTORIES)("schema sync: $name ($connection)", ({ na
             .object({ id: id(), homeRegion: z.string().meta(metaStore([cockroachRegion()])) })
             .meta(metaStore([cockroachLocality(type === "global" ? { type } : { type, regionColumn: "homeRegion" })])),
         });
-      await context.db.syncTables([regional("regional-by-row")]);
       const tracked = trackTrips(adaptorOf());
       try {
-        expect(await context.db.syncTables([regional("regional-by-row")])).toEqual([]);
+        const table = regional("regional-by-row");
+        expect(context.db.schemaSql([table])).toHaveLength(1);
+        await context.db.syncTables([table]);
+        expect(tracked.writes()).toHaveLength(1);
+        expect((await live()).get("sync_regional")?.locality).toBe('REGIONAL BY ROW AS "homeRegion"');
+        tracked.reset();
+        expect(await context.db.syncTables([table])).toEqual([]);
         expect(tracked.trips).toHaveLength(1);
         tracked.reset();
         expect(await context.db.syncTables([regional("global")])).toEqual([
