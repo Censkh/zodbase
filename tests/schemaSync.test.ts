@@ -234,7 +234,21 @@ describe.each(TEST_DATABASE_FACTORIES)("schema sync: $name ($connection)", ({ na
   it.skipIf(mysql)(
     "rebuilds a partial index whose condition changed, once",
     async () => {
-      await context.db.syncTables([createPartial("open")]);
+      const initial = createPartial("open");
+      const tracked = trackTrips(adaptorOf());
+      try {
+        await context.db.syncTables([initial]);
+        if (engine === "cockroach") {
+          const creation = tracked.trips.filter(({ statements }) =>
+            statements.some((statement) => /^\s*CREATE\b/i.test(statement)),
+          );
+          expect(creation.map(({ method, statements }) => [method, statements.length])).toEqual([
+            ["executeTogether", 2],
+          ]);
+        }
+      } finally {
+        tracked.restore();
+      }
       const next = createPartial("waiting");
       expect(await context.db.syncTables([next])).toEqual([
         {
@@ -251,6 +265,34 @@ describe.each(TEST_DATABASE_FACTORIES)("schema sync: $name ($connection)", ({ na
         .get("sync_task")!
         .indexes.find((candidate) => candidate.name === "sync_task_open");
       expect(index).toMatchObject({ partial: true, columns: ["at"] });
+    },
+    60_000,
+  );
+
+  it.skipIf(engine !== "cockroach")(
+    "reconciles the partial index on a table created after the schema read",
+    async () => {
+      const adaptor = adaptorOf();
+      const read = adaptor.fetchLiveSchema.bind(adaptor);
+      adaptor.fetchLiveSchema = async (tables) => {
+        const snapshot = await read(tables);
+        adaptor.fetchLiveSchema = read;
+        for (const statement of context.db.schemaSql([createPartial("open")])) await context.db.execute(raw(statement));
+        return snapshot;
+      };
+      const desired = createPartial("waiting");
+      try {
+        expect(await context.db.syncTable(desired)).toMatchObject({
+          table: "sync_task",
+          created: false,
+          indexes: ["sync_task_open"],
+        });
+      } finally {
+        adaptor.fetchLiveSchema = read;
+      }
+      expect(await context.db.syncTable(desired)).toBeUndefined();
+      const { first } = await context.db.execute(sql`SHOW CREATE TABLE ${desired}`);
+      expect(first?.create_statement).toMatch(/"?status"?\s*=\s*'waiting'/);
     },
     60_000,
   );

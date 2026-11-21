@@ -37,6 +37,7 @@ import {
   type LiveTableSchema,
   type SchemaTableInfo,
   type TableIndex,
+  type TableSyncChanges,
   writableFieldKeys,
 } from "./Table";
 
@@ -912,6 +913,23 @@ export default abstract class DatabaseAdaptor<TDriver = any> {
   /** Statements a new table needs beyond its columns and indexes, such as where its rows live. */
   tableSettingStatements(_table: Table): Statement[] {
     return [];
+  }
+
+  /** The statements for provisioning a table on an empty database. */
+  tableCreationStatements(table: Table): Statement[] {
+    return [
+      this.createTableStatement(table),
+      ...table.indexes.flatMap((index) => this.createIndexStatements(table, index)),
+      ...this.tableSettingStatements(table),
+    ];
+  }
+
+  /** Returns undefined if a concurrent creator won and the table needs to be read again. */
+  async createMissingTable(table: Table): Promise<Pick<TableSyncChanges, "indexes" | "locality"> | undefined> {
+    await this.createTable(table);
+    const indexes = await this.syncTableIndexes(table, []);
+    const locality = await this.syncTableLocality(table);
+    return { indexes, locality };
   }
 
   createTable(table: Table, name?: string) {

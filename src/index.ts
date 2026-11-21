@@ -665,11 +665,7 @@ export class Database {
    */
   schemaSql(tables: readonly Table[]): string[] {
     return tables
-      .flatMap((table) => [
-        this.adaptor.createTableStatement(table),
-        ...table.indexes.flatMap((index) => this.adaptor.createIndexStatements(table, index)),
-        ...this.adaptor.tableSettingStatements(table),
-      ])
+      .flatMap((table) => this.adaptor.tableCreationStatements(table))
       .map((statement) => statement[TO_SQL_SYMBOL]().trim());
   }
 
@@ -710,11 +706,12 @@ export class Database {
     };
     const columns = current === undefined ? (await this.adaptor.fetchTableColumns(table)).results : current?.columns;
     if (!columns?.length) {
-      await this.adaptor.createTable(table);
-      change.created = true;
-      change.indexes = await this.adaptor.syncTableIndexes(table, []);
-      change.locality = await this.adaptor.syncTableLocality(table);
-      return change;
+      const created = await this.adaptor.createMissingTable(table);
+      if (created) return { ...change, ...created, created: true };
+      const existing = (await this.adaptor.fetchLiveSchema([table]))?.get(String(table.id));
+      if (!existing?.columns.length)
+        throw new Error(`[zodbase] Could not read concurrently created table "${table.id}"`);
+      return this.syncLiveTable(table, existing);
     }
     const diff = this.diffTable(table, columns);
     if (diff.fields.length > 0 || diff.primaryKey) {

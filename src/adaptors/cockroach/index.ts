@@ -5,7 +5,7 @@ import { quoteIdentifier } from "../../Escaping";
 import { computed, raw, sql, type Table } from "../../index";
 import type { SelectQuery } from "../../QueryBuilder";
 import { type Statement, TO_SQL_SYMBOL } from "../../Statement";
-import type { LiveTableSchema } from "../../Table";
+import type { LiveTableSchema, TableSyncChanges } from "../../Table";
 import PostgresAdaptor, {
   addLiveIndexes,
   type LiveIndexRow,
@@ -75,7 +75,36 @@ export default class CockroachAdaptor extends PostgresAdaptor {
   }
 
   override createTableStatement(table: Table, name?: string): Statement {
-    const statement = super.createTableStatement(table, name);
+    return this.withLocality(table, super.createTableStatement(table, name));
+  }
+
+  override tableCreationStatements(table: Table): Statement[] {
+    return this.createIndexedTableStatements(table, true);
+  }
+
+  override async createMissingTable(table: Table): Promise<Pick<TableSyncChanges, "indexes" | "locality"> | undefined> {
+    // Commit the index definitions with the table so a failed creation cannot leave uncommented partial indexes.
+    try {
+      await this.executeTogether(this.createIndexedTableStatements(table, false));
+    } catch (error) {
+      if (error && typeof error === "object" && "code" in error && error.code === "42P07") return undefined;
+      throw error;
+    }
+    return { indexes: table.indexes.map((index) => index.id), locality: false };
+  }
+
+  private createIndexedTableStatements(table: Table, ifNotExists: boolean): Statement[] {
+    const indexes = table.indexes.map(
+      (index) =>
+        sql`${raw(index.unique ? "UNIQUE " : "")}INDEX ${raw(quoteIdentifier(index.id))} ${this.indexKeysSql(index)}`,
+    );
+    return [
+      this.withLocality(table, this.createTableDefinition(table, undefined, indexes, ifNotExists)),
+      ...table.indexes.flatMap((index) => this.indexDefinitionStatements(table, index)),
+    ];
+  }
+
+  private withLocality(table: Table, statement: Statement): Statement {
     const locality = this.tableLocality(table);
     // Create the table and its primary index with the intended locality from the start.
     return locality ? sql`${statement} LOCALITY ${raw(locality)}` : statement;

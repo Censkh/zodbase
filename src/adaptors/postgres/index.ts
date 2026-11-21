@@ -811,11 +811,16 @@ export default class PostgresAdaptor<
   }
 
   createIndexStatement(table: Table, index: TableIndex): Statement {
-    return sql`
-        CREATE ${raw(index.unique ? "UNIQUE " : "")}INDEX IF NOT EXISTS ${raw(quoteIdentifier(index.id))}
-          ON ${table.id} (${raw(index.fields.map((field) => quoteIdentifier(String(field.key))).join(", "))})
-          ${index.where ? sql`WHERE ${buildConditionSql(this, index.where, { doubleQuote: true, includeTable: false })}` : raw("")}
-      `;
+    return sql`CREATE ${raw(index.unique ? "UNIQUE " : "")}INDEX IF NOT EXISTS ${raw(quoteIdentifier(index.id))}
+      ON ${table.id} ${this.indexKeysSql(index)}`;
+  }
+
+  protected indexKeysSql(index: TableIndex): Statement {
+    const columns = raw(index.fields.map((field) => quoteIdentifier(String(field.key))).join(", "));
+    const predicate = index.where
+      ? sql` WHERE ${buildConditionSql(this, index.where, { doubleQuote: true, includeTable: false })}`
+      : raw("");
+    return sql`(${columns})${predicate}`;
   }
 
   /**
@@ -868,8 +873,17 @@ export default class PostgresAdaptor<
   }
 
   override createTableStatement(table: Table, name?: string): Statement {
+    return this.createTableDefinition(table, name);
+  }
+
+  protected createTableDefinition(
+    table: Table,
+    name?: string,
+    entries: readonly Statement[] = [],
+    ifNotExists = true,
+  ): Statement {
     const constraint = this.primaryKeyConstraintSql(table);
-    return sql`CREATE TABLE IF NOT EXISTS ${raw(quoteIdentifier(name ?? String(table.id)))}
+    return sql`CREATE TABLE ${raw(ifNotExists ? "IF NOT EXISTS " : "")}${raw(quoteIdentifier(name ?? String(table.id)))}
                           (
                             ${join(
                               Object.values(table.fields)
@@ -892,7 +906,7 @@ export default class PostgresAdaptor<
                                       .join(" "),
                                   );
                                 })
-                                .concat(constraint ? [raw(constraint)] : []),
+                                .concat(constraint ? [raw(constraint)] : [], entries),
                               ", ",
                             )}
                           )`;
