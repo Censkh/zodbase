@@ -100,6 +100,33 @@ describe("adaptor execution contract", () => {
     expect(batchedStatements[0]).toHaveLength(1);
   });
 
+  it("returns committed D1 batch rows in statement order and keeps nested batches out of the driver", async () => {
+    const sqlite = new BunDatabase(":memory:");
+    try {
+      sqlite.exec("CREATE TABLE example (id TEXT PRIMARY KEY, name TEXT); INSERT INTO example VALUES ('a', 'Ada')");
+      let batches = 0;
+      const driver = {
+        prepare: (statement: string) => sqlite.prepare(statement),
+        batch(statements: ReturnType<typeof sqlite.prepare>[]) {
+          batches++;
+          return sqlite.transaction(() => statements.map((query) => ({ results: query.all() })))();
+        },
+      };
+      const db = new Database({ adaptor: new D1Adaptor({ driver: driver as never }) });
+      const Table = createTable({ id: "example", schema: zod.object({ id: zod.string(), name: zod.string() }) });
+      const update = (name: string) => db.update(Table, { name }).where(Table.$id.equals("a")).returning("name");
+      const [first, second] = await db.batch([update("Grace"), update("Lin")]);
+      expect([first.results, second.results]).toEqual([[{ name: "Grace" }], [{ name: "Lin" }]]);
+      await expect(
+        db.transaction(async (tx) => tx.batch([tx.delete(Table).where(Table.$id.equals("a"))])),
+      ).rejects.toThrow("Nested D1 transactions are not supported");
+      expect(batches).toBe(1);
+      expect(sqlite.query("SELECT name FROM example").all()).toEqual([{ name: "Lin" }]);
+    } finally {
+      sqlite.close();
+    }
+  });
+
   it("commits D1 transaction writes in one atomic batch", async () => {
     const batches: string[][] = [];
     const driver = {
