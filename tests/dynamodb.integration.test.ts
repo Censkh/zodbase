@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { DescribeTableCommand, DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { GenericContainer, type StartedTestContainer } from "testcontainers";
 import { z } from "zod";
-import { add, createTable, Database, incoming, metaStore, monotonicTimestamp, primaryKey, raw } from "../src";
+import { add, createTable, Database, incoming, lower, metaStore, monotonicTimestamp, primaryKey, raw } from "../src";
 import DynamoDbAdaptor, { ZodbaseDynamoDbError } from "../src/adaptors/dynamodb";
 
 let container: StartedTestContainer;
@@ -387,5 +387,23 @@ describe("DynamoDB adaptor", () => {
     table.addIndex("codes_unique", [table.$code], { unique: true });
     const unique = await db.syncTable(table).catch((e) => e);
     expect(unique.code).toBe("dynamodb/unsupported");
+
+    const letters = createTable({
+      id: "letters",
+      schema: z.object({ id: z.string().meta(metaStore([primaryKey()])), name: z.string() }),
+    });
+    await db.syncTable(letters);
+    await db.insert(letters, { id: "a", name: "Ada" });
+    const expressions = [
+      await db
+        .select(letters)
+        .where(lower(letters.$name).equals("ada"))
+        .catch((e) => e),
+      await db
+        .select(letters)
+        .orderBy(lower(letters.$name), "ASC")
+        .catch((e) => e),
+    ];
+    for (const error of expressions) expect(error.code).toBe("dynamodb/unsupported");
   });
 });

@@ -117,11 +117,17 @@ const isCompound = (
 } => "conditions" in condition;
 
 /** The AND-ed field conditions at the top of a where clause; an OR stays whole. */
+/** A condition on an SQL expression, such as `lower(T.$email).equals(…)`, has no DynamoDB form. */
+const refuseExpression = (condition: SelectCondition) => {
+  if ("expression" in condition) throw unsupported("A condition on an expression");
+};
+
 const topLevelConditions = (where: SelectCondition | undefined): SelectCondition[] => {
   if (!where) return [];
   const condition = validateSelectCondition(where);
   if (isCompound(condition) && condition.type === "AND")
     return condition.conditions.filter(Boolean).flatMap((child) => topLevelConditions(child));
+  refuseExpression(condition);
   return [condition];
 };
 
@@ -151,6 +157,7 @@ const matches = (row: Item, condition: SelectCondition): boolean => {
     const children = condition.conditions.filter(Boolean);
     return condition.type === "AND" ? children.every((c) => matches(row, c)) : children.some((c) => matches(row, c));
   }
+  refuseExpression(condition);
   const field = condition as SelectFieldCondition;
   const actual = comparable(row[String(field.field.key)]);
   const raw = isFieldReference(field.value) ? row[String(field.value.key)] : field.value;
@@ -425,9 +432,10 @@ export default class DynamoDbAdaptor extends DatabaseAdaptor<DynamoDBClient> {
   ): Promise<SqlResult<ValueOfTable<TTable>, TLimit>> {
     this.refuseRelational(query);
     if (query.orderBy.length > 1) throw unsupported("Ordering by more than one field");
-    const order = query.orderBy[0]
-      ? { field: String(query.orderBy[0].field.key), direction: query.orderBy[0].direction }
-      : undefined;
+    const [first] = query.orderBy;
+    const orderField = first?.field;
+    if (orderField instanceof SqlExpression) throw unsupported("Ordering by an expression");
+    const order = first && orderField ? { field: String(orderField.key), direction: first.direction } : undefined;
     const { items, ordered } = await this.readItems(query.table, query.where, order);
     let rows = items.map((item) => this.fromItem(query.table, item));
     if (order && !ordered) {
