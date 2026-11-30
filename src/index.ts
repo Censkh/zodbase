@@ -733,8 +733,8 @@ export class Database {
   }
 
   /** Every table in the database's current schema: its columns, indexes and unique constraints. */
-  describeSchema(): Promise<SchemaTableInfo[]> {
-    return this.adaptor.describeSchema();
+  async describeSchema(): Promise<SchemaTableInfo[]> {
+    return (await this.connected()).describeSchema();
   }
 
   /**

@@ -37,6 +37,16 @@ describe("lazy drivers", () => {
     expect(secondResult).toBe(1);
     driver.close();
   });
+  it("opens the driver to describe the schema, as the first statement a database runs", async () => {
+    const driver = new BunDatabase(":memory:");
+    driver.exec("CREATE TABLE described (id TEXT PRIMARY KEY, label TEXT)");
+    const database = new Database({ adaptor: new BunSqliteAdaptor({ driver: () => driver, lazy: true }) });
+
+    const tables = await database.describeSchema();
+
+    expect(tables.find((table) => table.name === "described")?.columns.toSorted()).toEqual(["id", "label"]);
+    driver.close();
+  });
   it("builds and runs every kind of write on a lazily opened driver", async () => {
     const driver = new BunDatabase(":memory:");
     const database = new Database({ adaptor: new BunSqliteAdaptor({ driver: () => driver, lazy: true }) });
