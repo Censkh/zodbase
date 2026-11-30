@@ -76,6 +76,28 @@ export default class MssqlAdaptor extends DatabaseAdaptor<MssqlDriver> {
     return `[${value.replace(/]/g, "]]")}]`;
   }
 
+  override castToTextSql(value: string): string {
+    return `CAST(${value} AS NVARCHAR(MAX))`;
+  }
+
+  override jsonLiteralSql(json: string): string {
+    return json;
+  }
+
+  override jsonElementsSourceSql(arraySql: string, alias: string, keys: readonly string[], joined: boolean): string {
+    const columns = keys.map((key) => `${this.quoteIdentifier(key)} NVARCHAR(MAX) ${this.valueToSql(`$."${key}"`)}`);
+    const source = `OPENJSON(${arraySql}) WITH (${columns.join(", ")}) AS ${alias}`;
+    return joined ? `CROSS APPLY ${source}` : source;
+  }
+
+  override currentTimestampSql(): string {
+    return "SYSDATETIMEOFFSET()";
+  }
+
+  override randomUuidSql(): string {
+    return "LOWER(CONVERT(NVARCHAR(36), NEWID()))";
+  }
+
   override valueToSql(value: unknown, nested = false): string {
     if (typeof value === "boolean") return value ? "1" : "0";
     if (Array.isArray(value) && !nested) return `(${value.map((item) => this.valueToSql(item, true)).join(", ")})`;
@@ -162,7 +184,7 @@ export default class MssqlAdaptor extends DatabaseAdaptor<MssqlDriver> {
       query.limit !== 0;
     const top = !useOffset && query.limit !== undefined ? `TOP (${query.limit}) ` : "";
     const order = query.orderBy
-      .map(({ field, direction }) => `${this.quoteIdentifier(String(field.key))} ${direction}`)
+      .map(({ field, direction }) => `${this.quoteIdentifier(String((field as SingleFieldBinding).key))} ${direction}`)
       .join(", ");
     return raw(
       `SELECT ${top}${columns} FROM ${this.quoteIdentifier(String(query.table.id))}${query.where ? ` WHERE ${buildConditionSql(this, query.where)[TO_SQL_SYMBOL]()}` : ""}${order || useOffset ? ` ORDER BY ${order || "(SELECT NULL)"}` : ""}${useOffset ? ` OFFSET ${query.offset ?? 0} ROWS${query.limit !== undefined ? ` FETCH NEXT ${query.limit} ROWS ONLY` : ""}` : ""}`,

@@ -1,11 +1,16 @@
 import * as zod from "zod";
 import {
+  asBoolean,
+  caseWhen,
   coalesce,
+  count,
   createTable,
+  currentTimestamp,
   type Database,
   divide,
   expression,
   type InputOfTable,
+  lower,
   scalar,
   sql,
   subtract,
@@ -212,3 +217,29 @@ divide(nullableSum, 2);
 subtract(numbers.$amount, PeopleTable.$name);
 // @ts-expect-error a numeric expression cannot update a text field
 db.update(PeopleTable, { name: divide(1, 2) }).where(PeopleTable.$id.equals("1"));
+
+const people = createTable({
+  id: "sql_function_types",
+  schema: zod.object({ id: zod.string(), team: zod.string().nullable(), score: zod.number() }),
+});
+const functions = db.select(people, {
+  rank: caseWhen([[people.$team.equals("red"), 0]], 1),
+  maybe: caseWhen([[people.$team.equals("red"), 0]]),
+  team: coalesce(people.$team, "none"),
+  lowered: lower(people.$team),
+  red: asBoolean(people.$team.equals("red")),
+  rows: count(),
+  at: currentTimestamp(),
+});
+export type SqlFunctionProjectionContract = Expect<
+  Equal<
+    Awaited<typeof functions>["results"][number],
+    { rank: number; maybe: number | null; team: string; lowered: string | null; red: boolean; rows: number; at: Date }
+  >
+>;
+// @ts-expect-error a CASE's branches give one type
+caseWhen([[people.$team.equals("red"), 0]], "none");
+// @ts-expect-error COALESCE's fallback must fit the first value's type
+coalesce(people.$team, 0);
+// @ts-expect-error a CASE needs a branch
+caseWhen([]);

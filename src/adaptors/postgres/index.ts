@@ -247,6 +247,16 @@ export default class PostgresAdaptor<
     return sql`${select.table}`;
   }
 
+  override jsonElementsSourceSql(arraySql: string, alias: string, _keys: readonly string[], joined: boolean): string {
+    // A set-returning function may read the tables before it; LATERAL says so in a join.
+    const source = `jsonb_array_elements(COALESCE(${arraySql}, '[]'::JSONB)) AS ${alias}(${this.quoteIdentifier("value")})`;
+    return joined ? `CROSS JOIN LATERAL ${source}` : source;
+  }
+
+  override jsonElementFieldSql(alias: string, key: string): string {
+    return `(${alias}.${this.quoteIdentifier("value")} ->> ${this.valueToSql(key)})`;
+  }
+
   override buildSelectSql(select: SelectQuery, scalar = false, named = false): Statement {
     if (isRelationalQuery(select)) return this.buildRelationalSelectSql(select, scalar, named);
     return sql`SELECT ${raw(scalar ? select.fields.map((field) => this.quoteIdentifier(String(field.key))).join(", ") : this.selectFields(select.table, select.fields))}
@@ -261,7 +271,7 @@ export default class PostgresAdaptor<
                    ${raw(
                      select.orderBy.map((order) =>
                        this.orderTermSql(
-                         `${this.quoteIdentifier(String(select.table.id))}.${this.quoteIdentifier(String(order.field.key))}`,
+                         `${this.quoteIdentifier(String(select.table.id))}.${this.quoteIdentifier(String((order.field as SingleFieldBinding).key))}`,
                          order.field as SingleFieldBinding,
                          order.direction,
                        ),
@@ -811,11 +821,16 @@ export default class PostgresAdaptor<
   }
 
   createIndexStatement(table: Table, index: TableIndex): Statement {
-    return sql`
-        CREATE ${raw(index.unique ? "UNIQUE " : "")}INDEX IF NOT EXISTS ${raw(quoteIdentifier(index.id))}
-          ON ${table.id} (${raw(index.fields.map((field) => quoteIdentifier(String(field.key))).join(", "))})
-          ${index.where ? sql`WHERE ${buildConditionSql(this, index.where, { doubleQuote: true, includeTable: false })}` : raw("")}
-      `;
+    return sql`CREATE ${raw(index.unique ? "UNIQUE " : "")}INDEX IF NOT EXISTS ${raw(quoteIdentifier(index.id))}
+      ON ${table.id} ${this.indexKeysSql(index)}`;
+  }
+
+  protected indexKeysSql(index: TableIndex): Statement {
+    const columns = raw(index.fields.map((field) => quoteIdentifier(String(field.key))).join(", "));
+    const predicate = index.where
+      ? sql` WHERE ${buildConditionSql(this, index.where, { doubleQuote: true, includeTable: false })}`
+      : raw("");
+    return sql`(${columns})${predicate}`;
   }
 
   /**
@@ -868,8 +883,17 @@ export default class PostgresAdaptor<
   }
 
   override createTableStatement(table: Table, name?: string): Statement {
+    return this.createTableDefinition(table, name);
+  }
+
+  protected createTableDefinition(
+    table: Table,
+    name?: string,
+    entries: readonly Statement[] = [],
+    ifNotExists = true,
+  ): Statement {
     const constraint = this.primaryKeyConstraintSql(table);
-    return sql`CREATE TABLE IF NOT EXISTS ${raw(quoteIdentifier(name ?? String(table.id)))}
+    return sql`CREATE TABLE ${raw(ifNotExists ? "IF NOT EXISTS " : "")}${raw(quoteIdentifier(name ?? String(table.id)))}
                           (
                             ${join(
                               Object.values(table.fields)
@@ -892,7 +916,7 @@ export default class PostgresAdaptor<
                                       .join(" "),
                                   );
                                 })
-                                .concat(constraint ? [raw(constraint)] : []),
+                                .concat(constraint ? [raw(constraint)] : [], entries),
                               ", ",
                             )}
                           )`;

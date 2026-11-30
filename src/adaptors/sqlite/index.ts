@@ -114,6 +114,29 @@ const TYPE_ORDERING: Record<FieldDiffType, number> = {
 };
 
 export default abstract class SqliteAdaptor<TDriver> extends DatabaseAdaptor<TDriver> {
+  /**
+   * A version 4 UUID from random bytes: SQLite has no UUID function. Each part draws its own bytes,
+   * so every row gets a new one; an uncorrelated subquery would run once a statement.
+   */
+  // JSON is stored as the text zodbase writes, so the same text is the same document.
+  override jsonLiteralSql(json: string): string {
+    return json;
+  }
+
+  override jsonElementsSourceSql(arraySql: string, alias: string, _keys: readonly string[], joined: boolean): string {
+    const source = `json_each(COALESCE(${arraySql}, '[]')) AS ${alias}`;
+    return joined ? `CROSS JOIN ${source}` : source;
+  }
+
+  override jsonElementFieldSql(alias: string, key: string): string {
+    return `CAST(json_extract(${alias}.${this.quoteIdentifier("value")}, ${this.valueToSql(`$."${key}"`)}) AS TEXT)`;
+  }
+
+  override randomUuidSql(): string {
+    const hex = (bytes: number) => `lower(hex(randomblob(${bytes})))`;
+    return `(${hex(4)} || '-' || ${hex(2)} || '-4' || substr(${hex(2)}, 2) || '-' || substr('89ab', 1 + (abs(random()) % 4), 1) || substr(${hex(2)}, 2) || '-' || ${hex(6)})`;
+  }
+
   // SQLite's columns convert what they store by their affinity: a cast would turn `true` into 0.
   protected override insertSelectValueSql(value: string): string {
     return value;
@@ -366,7 +389,7 @@ export default abstract class SqliteAdaptor<TDriver> extends DatabaseAdaptor<TDr
                 ? sql` ORDER BY ${raw(
                     select.orderBy.map(
                       (order) =>
-                        `${this.quoteIdentifier(String(select.table.id))}.${this.quoteIdentifier(String(order.field.key))} ${order.direction}`,
+                        `${this.quoteIdentifier(String(select.table.id))}.${this.quoteIdentifier(String((order.field as SingleFieldBinding).key))} ${order.direction}`,
                     ),
                   )}`
                 : raw("")

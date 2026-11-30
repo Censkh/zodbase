@@ -134,7 +134,7 @@ export const exists = (query: Compilable): SelectCondition => createSelectCondit
 export const notExists = (query: Compilable): SelectCondition =>
   createSelectCondition({ exists: query, negated: true });
 
-const createSelectCondition = (options: Omit<SelectCondition, "and" | "or">): SelectCondition => {
+export const createSelectCondition = (options: Omit<SelectCondition, "and" | "or">): SelectCondition => {
   return {
     ...options,
 

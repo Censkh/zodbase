@@ -37,6 +37,7 @@ import {
   type LiveTableSchema,
   type SchemaTableInfo,
   type TableIndex,
+  type TableSyncChanges,
   writableFieldKeys,
 } from "./Table";
 
@@ -109,7 +110,7 @@ export const resolveIncoming = (
 ): SelectCondition => {
   if ("conditions" in condition)
     return { ...condition, conditions: condition.conditions.map((child) => child && resolveIncoming(child, replace)) };
-  if ("exists" in condition) return condition;
+  if ("exists" in condition || "expression" in condition) return condition;
   return condition.value instanceof IncomingValue ? { ...condition, value: replace(condition.value.field) } : condition;
 };
 
@@ -121,7 +122,7 @@ export const connected = async <TAdaptor extends DatabaseAdaptor>(adaptor: TAdap
 };
 
 export const incomingFields = (condition: SelectCondition | undefined): string[] => {
-  if (!condition || "exists" in condition) return [];
+  if (!condition || "exists" in condition || "expression" in condition) return [];
   if ("conditions" in condition) return condition.conditions.flatMap((child) => incomingFields(child));
   return condition.value instanceof IncomingValue ? [String(condition.value.field.key)] : [];
 };
@@ -205,6 +206,48 @@ export default abstract class DatabaseAdaptor<TDriver = any> {
     return `(${left} - ${right})`;
   }
 
+  /** A field as SQL: its column, or for a `jsonElements` table the element's property. */
+  columnSql(field: SingleFieldBinding, includeTable = true): string {
+    const table = field.table as Table;
+    const name = this.quoteIdentifier(String(table.id));
+    if (table.jsonElements) return this.jsonElementFieldSql(name, String(field.key));
+    return `${includeTable ? `${name}.` : ""}${this.quoteIdentifier(String(field.key))}`;
+  }
+
+  /**
+   * The rows of a JSON array column (`arraySql`) under `alias`, one an element, whose `keys`
+   * `jsonElementFieldSql` reads. `joined`: the whole join clause that adds them to the tables before
+   * it; otherwise the source alone, the first of its FROM clause.
+   */
+  jsonElementsSourceSql(_arraySql: string, _alias: string, _keys: readonly string[], _joined: boolean): string {
+    throw new Error("[zodbase] This database can't read a JSON array's elements as rows");
+  }
+
+  /** A property of the element `alias` (a quoted name) is, as text. */
+  jsonElementFieldSql(alias: string, key: string): string {
+    return `${alias}.${this.quoteIdentifier(key)}`;
+  }
+
+  /** A JSON document (`json`, a JSON text literal) as a value its JSON columns compare with (`jsonValue`). */
+  jsonLiteralSql(json: string): string {
+    return `CAST(${json} AS JSONB)`;
+  }
+
+  /** A value as text (`castToText`). */
+  castToTextSql(value: string): string {
+    return `CAST(${value} AS TEXT)`;
+  }
+
+  /** The statement's current date and time (`currentTimestamp`). */
+  currentTimestampSql(): string {
+    return "CURRENT_TIMESTAMP";
+  }
+
+  /** A new random UUID as text (`randomUuid`). */
+  randomUuidSql(): string {
+    return "CAST(gen_random_uuid() AS TEXT)";
+  }
+
   protected insertReturningSql(table: Table, position: "before-values" | "after-values"): string {
     return position === "after-values" ? ` RETURNING ${this.selectFields(table)}` : "";
   }
@@ -243,7 +286,10 @@ export default abstract class DatabaseAdaptor<TDriver = any> {
     if (isZodTypeExtends(schema, zod.ZodBoolean)) return value === true || value === 1 || value === BigInt(1);
     if (isZodTypeExtends(schema, zod.ZodDate)) {
       if (value instanceof Date) return value;
-      const text = String(value).replace(" ", "T");
+      // PostgreSQL writes a whole-hour offset as `+00`, which Date reads only as `+00:00`.
+      const text = String(value)
+        .replace(" ", "T")
+        .replace(/([+-]\d\d)$/, "$1:00");
       return new Date(/[zZ]|[+-]\d\d(?::?\d\d)?$/.test(text) ? text : `${text}Z`);
     }
     if (
@@ -912,6 +958,23 @@ export default abstract class DatabaseAdaptor<TDriver = any> {
   /** Statements a new table needs beyond its columns and indexes, such as where its rows live. */
   tableSettingStatements(_table: Table): Statement[] {
     return [];
+  }
+
+  /** The statements for provisioning a table on an empty database. */
+  tableCreationStatements(table: Table): Statement[] {
+    return [
+      this.createTableStatement(table),
+      ...table.indexes.flatMap((index) => this.createIndexStatements(table, index)),
+      ...this.tableSettingStatements(table),
+    ];
+  }
+
+  /** Returns undefined if a concurrent creator won and the table needs to be read again. */
+  async createMissingTable(table: Table): Promise<Pick<TableSyncChanges, "indexes" | "locality"> | undefined> {
+    await this.createTable(table);
+    const indexes = await this.syncTableIndexes(table, []);
+    const locality = await this.syncTableLocality(table);
+    return { indexes, locality };
   }
 
   createTable(table: Table, name?: string) {

@@ -301,7 +301,7 @@ const createSelectQueryBuilder = <TTable extends Table, TKey extends BindingKeys
     one() {
       return this.limit(1);
     },
-    orderBy(field: SingleFieldBinding<ValueOfTable<TTable>>, direction: OrderDirection) {
+    orderBy(field: SingleFieldBinding<ValueOfTable<TTable>> | SqlExpression, direction: OrderDirection) {
       query.orderBy.push({
         field: field,
         direction,
@@ -324,7 +324,7 @@ const createSelectQueryBuilder = <TTable extends Table, TKey extends BindingKeys
       (query.joins ??= []).push({ type: "CROSS", table });
       return this;
     },
-    groupBy(...fields: SingleFieldBinding[]) {
+    groupBy(...fields: Array<SingleFieldBinding | SqlExpression>) {
       (query.groupBy ??= []).push(...fields);
       return this;
     },
@@ -386,7 +386,7 @@ const LOAD_CHUNK_SIZE = 500;
  */
 const conditionKey = (condition: SelectCondition | undefined): string | undefined => {
   if (!condition) return "";
-  if ("exists" in condition) return undefined;
+  if ("exists" in condition || "expression" in condition) return undefined;
   if ("conditions" in condition) {
     const parts = condition.conditions.map((child) => (child ? conditionKey(child) : ""));
     return parts.some((part) => part === undefined) ? undefined : `${condition.type}(${parts.join(",")})`;
@@ -665,11 +665,7 @@ export class Database {
    */
   schemaSql(tables: readonly Table[]): string[] {
     return tables
-      .flatMap((table) => [
-        this.adaptor.createTableStatement(table),
-        ...table.indexes.flatMap((index) => this.adaptor.createIndexStatements(table, index)),
-        ...this.adaptor.tableSettingStatements(table),
-      ])
+      .flatMap((table) => this.adaptor.tableCreationStatements(table))
       .map((statement) => statement[TO_SQL_SYMBOL]().trim());
   }
 
@@ -710,11 +706,12 @@ export class Database {
     };
     const columns = current === undefined ? (await this.adaptor.fetchTableColumns(table)).results : current?.columns;
     if (!columns?.length) {
-      await this.adaptor.createTable(table);
-      change.created = true;
-      change.indexes = await this.adaptor.syncTableIndexes(table, []);
-      change.locality = await this.adaptor.syncTableLocality(table);
-      return change;
+      const created = await this.adaptor.createMissingTable(table);
+      if (created) return { ...change, ...created, created: true };
+      const existing = (await this.adaptor.fetchLiveSchema([table]))?.get(String(table.id));
+      if (!existing?.columns.length)
+        throw new Error(`[zodbase] Could not read concurrently created table "${table.id}"`);
+      return this.syncLiveTable(table, existing);
     }
     const diff = this.diffTable(table, columns);
     if (diff.fields.length > 0 || diff.primaryKey) {
@@ -736,8 +733,8 @@ export class Database {
   }
 
   /** Every table in the database's current schema: its columns, indexes and unique constraints. */
-  describeSchema(): Promise<SchemaTableInfo[]> {
-    return this.adaptor.describeSchema();
+  async describeSchema(): Promise<SchemaTableInfo[]> {
+    return (await this.connected()).describeSchema();
   }
 
   /**
@@ -907,18 +904,29 @@ export type { default as DatabaseAdaptor } from "./DatabaseAdaptor";
 export * from "./MetaTypes";
 export type { SelectCondition, SelectQueryBuilder } from "./QueryBuilder";
 export { type Compilable, union, unionAll } from "./QueryStatement";
+export { expression, IncomingValue, incoming, scalar } from "./SqlExpression";
 export {
   add,
+  asBoolean,
+  avg,
+  caseWhen,
+  castToText,
   coalesce,
+  count,
+  countDistinct,
+  currentTimestamp,
   divide,
-  expression,
   greatest,
-  IncomingValue,
-  incoming,
-  scalar,
+  jsonElements,
+  jsonValue,
+  literal,
+  lower,
+  modulo,
+  randomUuid,
   subtract,
   sum,
-} from "./SqlExpression";
+  upper,
+} from "./SqlFunctions";
 export type {
   ConflictActions,
   ConflictOptions,

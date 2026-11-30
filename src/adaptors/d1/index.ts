@@ -44,8 +44,25 @@ export default class D1Adaptor extends SqliteAdaptor<D1Database> {
     return super.isInternalTable(name) || name.startsWith("_cf_");
   }
 
-  // One D1 batch: a single round trip for all of them.
-  protected override async executeReads(statements: Statement[]): Promise<SqlResult[]> {
+  override buildUpdateStatement(
+    table: Table,
+    values: Record<string, unknown>,
+    where: SelectCondition,
+    returning: boolean,
+  ): Statement {
+    return this.buildUpdateSql(table, values, where, returning);
+  }
+
+  protected override executeReads(statements: Statement[]): Promise<SqlResult[]> {
+    return this.runStatements(statements);
+  }
+
+  override executeTogether(statements: readonly Statement[]): Promise<SqlResult[]> {
+    return this.runStatements(statements);
+  }
+
+  // D1 commits every statement in one batch or rolls them all back, and returns each result.
+  private async runStatements(statements: readonly Statement[]): Promise<SqlResult[]> {
     if (statements.length === 0) return [];
     const results = await this.driver.batch(
       statements.map((statement) => prepare(this.driver, this.sqlText(statement))),
@@ -105,6 +122,10 @@ class D1BatchTransactionAdaptor extends D1Adaptor {
     private readonly statements: D1PreparedStatement[],
   ) {
     super(options);
+  }
+
+  override async executeTogether(): Promise<SqlResult[]> {
+    throw new Error("Nested D1 transactions are not supported");
   }
 
   override async execute(statement: Statement): Promise<SqlResult> {

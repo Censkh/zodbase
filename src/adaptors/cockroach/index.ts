@@ -5,7 +5,7 @@ import { quoteIdentifier } from "../../Escaping";
 import { computed, raw, sql, type Table } from "../../index";
 import type { SelectQuery } from "../../QueryBuilder";
 import { type Statement, TO_SQL_SYMBOL } from "../../Statement";
-import type { LiveTableSchema } from "../../Table";
+import type { LiveTableSchema, TableSyncChanges } from "../../Table";
 import PostgresAdaptor, {
   addLiveIndexes,
   type LiveIndexRow,
@@ -70,17 +70,44 @@ export default class CockroachAdaptor extends PostgresAdaptor {
       ).first?.locality;
     // SHOW TABLES can omit identifier quotes for simple names.
     if (String(locality).replace(/"/g, "") === expected.replace(/"/g, "")) return false;
-    await this.execute(this.setLocalityStatement(table, expected));
+    await this.execute(sql`ALTER TABLE ${table.id} SET LOCALITY ${raw(expected)}`);
     return true;
   }
 
-  override tableSettingStatements(table: Table): Statement[] {
-    const expected = this.tableLocality(table);
-    return expected ? [this.setLocalityStatement(table, expected)] : [];
+  override createTableStatement(table: Table, name?: string): Statement {
+    return this.withLocality(table, super.createTableStatement(table, name));
   }
 
-  private setLocalityStatement(table: Table, locality: string): Statement {
-    return sql`ALTER TABLE ${table.id} SET LOCALITY ${raw(locality)}`;
+  override tableCreationStatements(table: Table): Statement[] {
+    return this.createIndexedTableStatements(table, true);
+  }
+
+  override async createMissingTable(table: Table): Promise<Pick<TableSyncChanges, "indexes" | "locality"> | undefined> {
+    // Commit the index definitions with the table so a failed creation cannot leave uncommented partial indexes.
+    try {
+      await this.executeTogether(this.createIndexedTableStatements(table, false));
+    } catch (error) {
+      if (error && typeof error === "object" && "code" in error && error.code === "42P07") return undefined;
+      throw error;
+    }
+    return { indexes: table.indexes.map((index) => index.id), locality: false };
+  }
+
+  private createIndexedTableStatements(table: Table, ifNotExists: boolean): Statement[] {
+    const indexes = table.indexes.map(
+      (index) =>
+        sql`${raw(index.unique ? "UNIQUE " : "")}INDEX ${raw(quoteIdentifier(index.id))} ${this.indexKeysSql(index)}`,
+    );
+    return [
+      this.withLocality(table, this.createTableDefinition(table, undefined, indexes, ifNotExists)),
+      ...table.indexes.flatMap((index) => this.indexDefinitionStatements(table, index)),
+    ];
+  }
+
+  private withLocality(table: Table, statement: Statement): Statement {
+    const locality = this.tableLocality(table);
+    // Create the table and its primary index with the intended locality from the start.
+    return locality ? sql`${statement} LOCALITY ${raw(locality)}` : statement;
   }
 
   /** The table's locality clause, such as `GLOBAL`, or undefined when it sets none. */

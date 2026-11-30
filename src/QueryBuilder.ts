@@ -121,7 +121,8 @@ export type FieldBinding<TValue> = SingleFieldBinding<TValue, StringKeys<TValue>
 export type SelectCondition<TValue = any> =
   | SelectFieldCondition<TValue, StringKeys<TValue>>
   | SelectCompoundCondition<TValue>
-  | SelectExistsCondition<TValue>;
+  | SelectExistsCondition<TValue>
+  | SelectExpressionCondition<TValue>;
 
 export type Falsy = false | null | undefined | "" | 0;
 
@@ -135,6 +136,11 @@ export interface SelectExistsCondition<TValue> extends BaseSelectCondition<TValu
   exists: Compilable;
   /** NOT EXISTS: true when the query gives no row (`notExists`). */
   negated?: boolean;
+}
+
+/** A boolean SQL expression as a condition, such as `lower(T.$email).equals(email)`. */
+export interface SelectExpressionCondition<TValue> extends BaseSelectCondition<TValue> {
+  expression: SqlExpression<zod.ZodType<boolean>>;
 }
 
 export interface SelectCompoundCondition<TValue> extends BaseSelectCondition<TValue> {
@@ -167,6 +173,7 @@ export const validateSelectCondition = (condition: unknown, context = "select co
   }
 
   if ("exists" in condition && isCompilable(condition.exists)) return condition as SelectCondition;
+  if ("expression" in condition && condition.expression instanceof SqlExpression) return condition as SelectCondition;
 
   if ("conditions" in condition) {
     const compound = condition as { conditions: unknown; type?: unknown };
@@ -246,7 +253,9 @@ const buildValidatedConditionSql = (
   if ("exists" in condition)
     return sql`${raw(condition.negated ? "NOT " : "")}EXISTS (${toQueryStatement(condition.exists).compile(adaptor)})`;
 
-  const fieldSql = `${includeTable ? `${adaptor.quoteIdentifier(String(condition.field.table.id))}.` : ""}${adaptor.quoteIdentifier(String(condition.field.key))}`;
+  if ("expression" in condition) return sql`${raw(`(${condition.expression.toSql(adaptor)})`)}`;
+
+  const fieldSql = adaptor.columnSql(condition.field, includeTable);
 
   if (condition.operator === "JSON_CONTAINS") {
     return adaptor.buildJsonArrayContainsSql(fieldSql, condition.value);
@@ -320,13 +329,14 @@ export interface SelectQuery<TTable extends Table = Table, TLimit extends number
     | { type: "CROSS"; table: Table; on?: undefined }
   )[];
   /** The fields its rows are grouped by, for aggregates such as `sum`. */
-  groupBy?: SingleFieldBinding[];
+  groupBy?: Array<SingleFieldBinding | SqlExpression>;
   projection?: Selection;
   includes?: Record<string, SelectQuery>;
   fields: FieldBinding<ValueOfTable<TTable>>[];
   where: SelectCondition<ValueOfTable<TTable>> | undefined;
+  /** Each term: a field, or an expression (which only the relational compiler orders by). */
   orderBy: Array<{
-    field: FieldBinding<ValueOfTable<TTable>>;
+    field: FieldBinding<ValueOfTable<TTable>> | SqlExpression;
     direction: OrderDirection;
   }>;
   limit: TLimit | undefined;
@@ -427,7 +437,7 @@ export type SelectQueryBuilder<
      * aggregates (`sum`, …) of the rest.
      */
     groupBy(
-      ...fields: SingleFieldBinding[]
+      ...fields: Array<SingleFieldBinding | SqlExpression>
     ): SelectQueryBuilder<TTable, TResultValue, TResultLimit, TNullable, TProjection, TIncludes>;
     include<I extends Record<string, IncludeQuery>>(
       includes: I,
@@ -448,8 +458,9 @@ export type SelectQueryBuilder<
     ): SelectQueryBuilder<TTable, TResultValue, TLimit, TNullable, TProjection, TIncludes>;
     offset(offset: number): SelectQueryBuilder<TTable, TResultValue, TResultLimit, TNullable, TProjection, TIncludes>;
     one(): SelectQueryBuilder<TTable, TResultValue, 1, TNullable, TProjection, TIncludes>;
+    /** Orders by a field, or by an expression such as `caseWhen([[T.$pinned.equals(true), 0]], 1)`. */
     orderBy(
-      field: SingleFieldBinding,
+      field: SingleFieldBinding | SqlExpression,
       direction: OrderDirection,
     ): SelectQueryBuilder<TTable, TResultValue, TResultLimit, TNullable, TProjection, TIncludes>;
     /**
