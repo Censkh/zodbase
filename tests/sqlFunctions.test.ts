@@ -1,17 +1,17 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import * as zod from "zod";
 import {
+  asBoolean,
   avg,
   caseWhen,
   castToText,
-  coalesceOf,
+  coalesce,
   count,
   countDistinct,
   createTable,
   currentTimestamp,
   type Database,
   exists,
-  holds,
   jsonElements,
   jsonValue,
   literal,
@@ -158,7 +158,7 @@ describe.each(TEST_DATABASE_FACTORIES)("SQL functions: $name ($connection)", ({ 
       .select(People, { id: People.$id, rank })
       .orderBy(rank, "ASC")
       .orderBy(People.$id, "ASC");
-    expect(results.map((row) => [row.id, Number(row.rank)])).toEqual([
+    expect(results.map((row) => [row.id, row.rank])).toEqual([
       ["b", 0],
       ["a", 1],
       ["c", 1],
@@ -187,7 +187,7 @@ describe.each(TEST_DATABASE_FACTORIES)("SQL functions: $name ($connection)", ({ 
       })
       .groupBy(day)
       .orderBy(day, "ASC");
-    expect(results.map((row) => [Number(row.withinDay), row.rows, row.teams, Number(row.best)])).toEqual([
+    expect(results.map((row) => [row.withinDay, row.rows, row.teams, row.best])).toEqual([
       [100, 2, 2, 1.5],
       [500, 1, 0, 8],
       [900, 1, 1, 5],
@@ -200,14 +200,15 @@ describe.each(TEST_DATABASE_FACTORIES)("SQL functions: $name ($connection)", ({ 
       .select(People, {
         id: People.$id,
         score: castToText(People.$score),
-        team: coalesceOf(People.$team, "none"),
+        team: coalesce(People.$team, "none"),
         one: literal(1),
-        allowed: holds(People.$status.equals("allowed")),
+        allowed: asBoolean(People.$status.equals("allowed")),
       })
-      .where(People.$id.in(["a", "c"]))
+      .where(People.$id.in(["a", "b", "c"]))
       .orderBy(People.$id, "ASC");
-    expect(results.map((row) => [row.id, row.score, row.team, Number(row.one), Boolean(Number(row.allowed))])).toEqual([
+    expect(results.map((row) => [row.id, row.score, row.team, row.one, row.allowed])).toEqual([
       ["a", "3", "red", 1, true],
+      ["b", "5", "red", 1, false],
       ["c", "8", "none", 1, true],
     ]);
   });
@@ -220,7 +221,8 @@ describe.each(TEST_DATABASE_FACTORIES)("SQL functions: $name ($connection)", ({ 
     const uuids = results.map((row) => String(row.uuid));
     for (const uuid of uuids) expect(uuid).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
     expect(new Set(uuids).size).toBe(2);
-    for (const row of results) expect(row.now).not.toBeNull();
+    // Decoded as a date, within a day of this machine's clock.
+    for (const row of results) expect(Math.abs(row.now.getTime() - Date.now())).toBeLessThan(86_400_000);
   });
 
   it("expands a JSON array of objects into rows to group and count", async () => {

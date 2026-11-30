@@ -904,33 +904,27 @@ export type { default as DatabaseAdaptor } from "./DatabaseAdaptor";
 export * from "./MetaTypes";
 export type { SelectCondition, SelectQueryBuilder } from "./QueryBuilder";
 export { type Compilable, union, unionAll } from "./QueryStatement";
+export { expression, IncomingValue, incoming, scalar } from "./SqlExpression";
 export {
   add,
-  coalesce,
-  divide,
-  expression,
-  greatest,
-  IncomingValue,
-  incoming,
-  scalar,
-  subtract,
-  sum,
-} from "./SqlExpression";
-export {
+  asBoolean,
   avg,
   caseWhen,
   castToText,
-  coalesceOf,
+  coalesce,
   count,
   countDistinct,
   currentTimestamp,
-  holds,
+  divide,
+  greatest,
   jsonElements,
   jsonValue,
   literal,
   lower,
   modulo,
   randomUuid,
+  subtract,
+  sum,
   upper,
 } from "./SqlFunctions";
 export type {

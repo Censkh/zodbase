@@ -83,6 +83,8 @@ const literalSql = (value: unknown, adaptor?: DatabaseAdaptor) =>
 export const operandSql = (value: unknown, adaptor?: DatabaseAdaptor): string => {
   if (value instanceof SqlExpression) return value.wrapped(adaptor);
   if (isFieldOperand(value)) return qualifiedField(value, adaptor);
+  // A number is written into the SQL, so it must be one SQL can read: not NaN or an infinity.
+  if (typeof value === "number") return zod.number().parse(value).toString();
   return literalSql(value, adaptor);
 };
 
@@ -150,35 +152,6 @@ const qualifiedField = (field: FieldReference<unknown>, adaptor?: DatabaseAdapto
   return `${quote(String(field.table.id))}.${quote(String(field.key))}`;
 };
 
-/** The larger of two numbers, such as a total kept from going below zero: `greatest(total, 0)`. */
-export const greatest = (left: NumericOperand, right: NumericOperand) => {
-  const first = numericOperand(left);
-  const second = numericOperand(right);
-  return new SqlExpression((adaptor) => {
-    const [a, b] = [first(adaptor), second(adaptor)];
-    // CASE rather than GREATEST, which SQLite and older SQL Server lack.
-    return `(CASE WHEN ${a} < ${b} THEN ${b} ELSE ${a} END)`;
-  }, zod.number());
-};
-
-/** Sum a numeric column. SQL returns NULL when there are no non-null inputs. */
-export const sum = (
-  value: (FieldReference<number | null | undefined> & ToSql) | SqlExpression<zod.ZodType<number | null>>,
-) => new SqlExpression((adaptor) => `SUM(${operandSql(value, adaptor)})`, zod.number().nullable());
-
-/** Use a typed literal when the SQL expression yields NULL. */
-export const coalesce = <T extends zod.ZodType>(
-  value: SqlExpression<zod.ZodNullable<T>>,
-  fallback: zod.input<NoInfer<T>>,
-) => {
-  const schema = value.schema.unwrap();
-  const literal = schema.parse(fallback);
-  return new SqlExpression((adaptor) => {
-    const fallbackSql = adaptor ? adaptor.valueToSql(literal) : valueToSql(literal);
-    return `COALESCE(${value.toSql(adaptor)}, ${fallbackSql})`;
-  }, schema);
-};
-
 /** Embed a single-column SELECT (a builder, or compiled SQL) as a scalar value. */
 export const scalar = <T extends zod.ZodType>(query: Compilable | Statement, schema: T) => {
   if (!isCompilable(query)) return expression(sql`(${query})`, schema);
@@ -189,47 +162,5 @@ export const scalar = <T extends zod.ZodType>(query: Compilable | Statement, sch
   }, schema);
 };
 
-type NumericOperand = number | SqlExpression<zod.ZodType<number>> | (FieldReference<number> & ToSql);
-
-const numericOperand = (value: NumericOperand): ((adaptor?: DatabaseAdaptor) => string) => {
-  if (typeof value === "number") {
-    const literal = zod.number().parse(value).toString();
-    return () => literal;
-  }
-  if (value instanceof SqlExpression) return (adaptor) => `(${value.toSql(adaptor)})`;
-  return (adaptor) => qualifiedField(value, adaptor);
-};
-
 // An exponent literal avoids integer division and fixed-scale rounding on MySQL and MariaDB.
 export const divideSql = (dividend: string, divisor: string): string => `(${dividend} / (1.0e0 * ${divisor}))`;
-
-/**
- * Divide with fractional results, including when both operands are integers.
- * Callers must supply a nonzero divisor for a numeric result.
- */
-export const divide = (dividend: NumericOperand, divisor: NumericOperand) => {
-  const left = numericOperand(dividend);
-  const right = numericOperand(divisor);
-  return new SqlExpression((adaptor) => {
-    const numerator = left(adaptor);
-    const denominator = right(adaptor);
-    return adaptor ? adaptor.divideSql(numerator, denominator) : divideSql(numerator, denominator);
-  }, zod.number());
-};
-
-/** `left + right`, such as a counter's next value: `add(Table.$count, 1)`. */
-export const add = (left: NumericOperand, right: NumericOperand) => {
-  const augend = numericOperand(left);
-  const addend = numericOperand(right);
-  return new SqlExpression((adaptor) => `(${augend(adaptor)} + ${addend(adaptor)})`, zod.number());
-};
-
-export const subtract = (left: NumericOperand, right: NumericOperand) => {
-  const minuend = numericOperand(left);
-  const subtrahend = numericOperand(right);
-  return new SqlExpression((adaptor) => {
-    const leftSql = minuend(adaptor);
-    const rightSql = subtrahend(adaptor);
-    return adaptor ? adaptor.subtractSql(leftSql, rightSql) : `(${leftSql} - ${rightSql})`;
-  }, zod.number());
-};

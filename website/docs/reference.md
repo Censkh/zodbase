@@ -32,13 +32,14 @@ This reference summarizes the current API. Zodbase is under active development; 
 | `expression.equals(value)`, `.notEquals`, `.lessThan`, `.greaterThan`, `.in`, `.notIn`, `.like` | A condition on an expression, as a field's: `lower(T.$email).equals(email)`. |
 | `lower(value)`, `upper(value)` | Text in lower or upper case. |
 | `castToText(value)` | Any value as text. |
-| `coalesceOf(...values)` | The first value that isn't NULL; the last is the fallback. |
+| `coalesce(...values)` | The first value that isn't NULL, typed by the first; a fallback that can't be NULL last makes it non-NULL. |
 | `caseWhen([[condition, value], …], otherwise?)` | The value of the first branch whose condition holds, else `otherwise` (NULL without one). |
-| `holds(condition)` | A condition as a boolean value. |
+| `asBoolean(condition)` | A condition as a boolean value. |
 | `literal(value)` | A literal as an expression, such as a constant column. |
-| `count()`, `count(value)`, `countDistinct(value)`, `avg(value)`, `sum(value)` | Aggregates; `sum` and `count` take expressions too. |
+| `add(a, b)`, `subtract(a, b)`, `divide(a, b)` | Arithmetic on numbers that aren't NULL; `divide` gives a fractional result. |
+| `count()`, `count(value)`, `countDistinct(value)`, `avg(value)`, `sum(value)` | Aggregates of fields or expressions. |
 | `modulo(dividend, divisor)` | The remainder of a division. |
-| `currentTimestamp()` | The statement's current date and time; a query reading it isn't served from a query cache keyed on its text. |
+| `currentTimestamp()` | The statement's current date and time, as a `Date`; a query reading it isn't served from a query cache keyed on its text. |
 | `randomUuid()` | A new random UUID as text, made by the database. |
 | `jsonValue(value)` | A JSON document to compare a JSON column with as a document: `jsonValue(holds).equals(T.$holds)`. |
 | `jsonElements(field, name, shape)` | The elements of a JSON array of objects as a table, one row each, its `shape` keys read as text: `crossJoin` it to expand each row's array, or select from it in `exists(…)`. |

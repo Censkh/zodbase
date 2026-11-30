@@ -286,7 +286,10 @@ export default abstract class DatabaseAdaptor<TDriver = any> {
     if (isZodTypeExtends(schema, zod.ZodBoolean)) return value === true || value === 1 || value === BigInt(1);
     if (isZodTypeExtends(schema, zod.ZodDate)) {
       if (value instanceof Date) return value;
-      const text = String(value).replace(" ", "T");
+      // PostgreSQL writes a whole-hour offset as `+00`, which Date reads only as `+00:00`.
+      const text = String(value)
+        .replace(" ", "T")
+        .replace(/([+-]\d\d)$/, "$1:00");
       return new Date(/[zZ]|[+-]\d\d(?::?\d\d)?$/.test(text) ? text : `${text}Z`);
     }
     if (
