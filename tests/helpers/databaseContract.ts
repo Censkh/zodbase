@@ -117,6 +117,9 @@ const mysqlOptions = (container: StartedMySqlContainer): ConnectionOptions => ({
   port: container.getPort(),
   user: "root",
   password: container.getRootPassword(),
+  // MySQL 8 signs in with caching_sha2_password, which needs the server's RSA key over a
+  // connection without TLS; these are local test containers, so fetching it is safe.
+  allowPublicKeyRetrieval: true,
 });
 
 const createMysqlDatabase = async (engine: "mysql" | "mariadb", lazy = false): Promise<TestDatabaseContext> => {
