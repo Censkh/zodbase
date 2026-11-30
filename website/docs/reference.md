@@ -21,14 +21,26 @@ This reference summarizes the current API. Zodbase is under active development; 
 | `db.select(table)` | A lazy select builder returning all columns. |
 | `db.select(table, projection)` | A lazy select builder returning named projected fields. |
 | `.where(condition)` | Adds an AND condition to a select query. |
-| `.orderBy(field, "ASC" \| "DESC")` | Appends an ordering term. |
+| `.orderBy(field, "ASC" \| "DESC")` | Appends an ordering term: a field, or an expression such as `caseWhen(…)`. |
 | `.limit(n)`, `.offset(n)` | Sets pagination bounds. |
 | `.one()` | Sets a limit of one; read the result's `first` field. |
 | `.clone()` | Copies a select builder for independent changes. |
 | `.forceIndex(name)` | Looks rows up through one of the table's indexes, never by scanning a whole index, on CockroachDB; ignored elsewhere. |
 | `.count({ upTo? })` | The number of matching rows; with `upTo`, reads at most that many. |
-| `.groupBy(...fields)` | One row per group, for aggregates such as `sum`. |
+| `.groupBy(...fields)` | One row per group, for aggregates such as `sum`; fields or expressions such as `modulo(T.$at, DAY)`. |
 | `greatest(a, b)` | The larger of two numbers, such as a total kept at zero or more. |
+| `expression.equals(value)`, `.notEquals`, `.lessThan`, `.greaterThan`, `.in`, `.notIn`, `.like` | A condition on an expression, as a field's: `lower(T.$email).equals(email)`. |
+| `lower(value)`, `upper(value)` | Text in lower or upper case. |
+| `castToText(value)` | Any value as text. |
+| `coalesceOf(...values)` | The first value that isn't NULL; the last is the fallback. |
+| `caseWhen([[condition, value], …], otherwise?)` | The value of the first branch whose condition holds, else `otherwise` (NULL without one). |
+| `holds(condition)` | A condition as a boolean value. |
+| `literal(value)` | A literal as an expression, such as a constant column. |
+| `count()`, `count(value)`, `countDistinct(value)`, `avg(value)`, `sum(value)` | Aggregates; `sum` and `count` take expressions too. |
+| `modulo(dividend, divisor)` | The remainder of a division. |
+| `currentTimestamp()` | The statement's current date and time; a query reading it isn't served from a query cache keyed on its text. |
+| `randomUuid()` | A new random UUID as text, made by the database. |
+| `jsonElements(field, name, shape)` | The elements of a JSON array of objects as a table, one row each, its `shape` keys read as text: `crossJoin` it to expand each row's array, or select from it in `exists(…)`. |
 | `.crossJoin(table)` | Pairs every row with every row of `table`. |
 | `values(table, rows)` | Literal rows read as a table under `table`'s name. |
 | `exists(query)` / `notExists(query)` | Whether a (correlated) query gives any row. |

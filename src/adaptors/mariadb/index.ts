@@ -7,6 +7,8 @@ export default class MariaDbAdaptor extends MysqlAdaptor {
   protected override selectDialect: SelectDialect = "mariadb";
   // MariaDB's binary collation that doesn't pad: it names it differently.
   protected override textCollation = "utf8mb4_nopad_bin";
+  // MariaDB reads the outer row in JSON_TABLE itself, and allows no outer references in a derived table.
+  protected override correlatesJsonTable = false;
 
   // MariaDB's JSON is text in a collation of its own, which no expression may combine with the
   // tables' other text, so JSON is stored as text in theirs. zod validates it.

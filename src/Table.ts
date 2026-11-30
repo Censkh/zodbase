@@ -110,6 +110,8 @@ export type Table<
     sourceTable?: Table;
     /** The literal rows a `values` table reads, in place of a stored table. */
     rows?: readonly Record<string, unknown>[];
+    /** The JSON array column whose elements a `jsonElements` table reads, one row each. */
+    jsonElements?: SingleFieldBinding;
     fields: Bindings<TValue, TName>;
     indexes: TableIndex[];
     addIndex(id: string, fields: SingleFieldBinding[], options?: TableIndexOptions): Table<TValue, TName, TSchema>;

@@ -301,7 +301,7 @@ const createSelectQueryBuilder = <TTable extends Table, TKey extends BindingKeys
     one() {
       return this.limit(1);
     },
-    orderBy(field: SingleFieldBinding<ValueOfTable<TTable>>, direction: OrderDirection) {
+    orderBy(field: SingleFieldBinding<ValueOfTable<TTable>> | SqlExpression, direction: OrderDirection) {
       query.orderBy.push({
         field: field,
         direction,
@@ -324,7 +324,7 @@ const createSelectQueryBuilder = <TTable extends Table, TKey extends BindingKeys
       (query.joins ??= []).push({ type: "CROSS", table });
       return this;
     },
-    groupBy(...fields: SingleFieldBinding[]) {
+    groupBy(...fields: Array<SingleFieldBinding | SqlExpression>) {
       (query.groupBy ??= []).push(...fields);
       return this;
     },
@@ -386,7 +386,7 @@ const LOAD_CHUNK_SIZE = 500;
  */
 const conditionKey = (condition: SelectCondition | undefined): string | undefined => {
   if (!condition) return "";
-  if ("exists" in condition) return undefined;
+  if ("exists" in condition || "expression" in condition) return undefined;
   if ("conditions" in condition) {
     const parts = condition.conditions.map((child) => (child ? conditionKey(child) : ""));
     return parts.some((part) => part === undefined) ? undefined : `${condition.type}(${parts.join(",")})`;
@@ -916,6 +916,22 @@ export {
   subtract,
   sum,
 } from "./SqlExpression";
+export {
+  avg,
+  caseWhen,
+  castToText,
+  coalesceOf,
+  count,
+  countDistinct,
+  currentTimestamp,
+  holds,
+  jsonElements,
+  literal,
+  lower,
+  modulo,
+  randomUuid,
+  upper,
+} from "./SqlFunctions";
 export type {
   ConflictActions,
   ConflictOptions,

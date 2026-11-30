@@ -85,6 +85,26 @@ export default class MysqlAdaptor<
 > extends DatabaseAdaptor<TDriver> {
   protected override tablelessSelectSql = " FROM DUAL";
 
+  override castToTextSql(value: string): string {
+    return `CAST(${value} AS CHAR)`;
+  }
+
+  /** Whether a subquery's JSON_TABLE needs a derived table to read the outer row's array (MySQL). */
+  protected correlatesJsonTable = true;
+
+  override jsonElementsSourceSql(arraySql: string, alias: string, keys: readonly string[], joined: boolean): string {
+    const columns = keys.map((key) => `${this.quoteIdentifier(key)} TEXT PATH ${this.valueToSql(`$."${key}"`)}`);
+    const table = `JSON_TABLE(COALESCE(${arraySql}, JSON_ARRAY()), '$[*]' COLUMNS(${columns.join(", ")}))`;
+    if (joined || !this.correlatesJsonTable) return `${joined ? "CROSS JOIN " : ""}${table} AS ${alias}`;
+    // First in a subquery's FROM, MySQL reads the outer row's array once for every row unless the
+    // subquery names that row itself: the derived table's condition does, always true.
+    return `(SELECT ${this.quoteIdentifier("elements")}.* FROM ${table} AS ${this.quoteIdentifier("elements")} WHERE ${arraySql} IS NOT NULL OR ${arraySql} IS NULL) AS ${alias}`;
+  }
+
+  override randomUuidSql(): string {
+    return "UUID()";
+  }
+
   // MySQL converts a selected value to its column's type on insert, and its CAST names other types.
   protected override insertSelectValueSql(value: string): string {
     return value;
@@ -197,7 +217,7 @@ export default class MysqlAdaptor<
           ? sql` ORDER BY ${raw(
               select.orderBy.map(
                 (order) =>
-                  `${this.quoteIdentifier(String(select.table.id))}.${this.quoteIdentifier(String(order.field.key))} ${order.direction}`,
+                  `${this.quoteIdentifier(String(select.table.id))}.${this.quoteIdentifier(String((order.field as SingleFieldBinding).key))} ${order.direction}`,
               ),
             )}`
           : raw("")

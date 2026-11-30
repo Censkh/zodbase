@@ -21,7 +21,10 @@ export const isRelationalQuery = (query: SelectQuery) =>
       query.table.sourceTable ||
       query.table.rows ||
       query.with ||
-      query.groupBy?.length,
+      query.table.jsonElements ||
+      query.groupBy?.length ||
+      // Only the relational compiler orders by an expression.
+      query.orderBy.some(({ field }) => field instanceof SqlExpression),
   );
 export const isTable = (value: unknown): value is Table =>
   !!value &&
@@ -58,10 +61,20 @@ export const compileRelationalQuery = (
     return name;
   };
   // A table of literal rows (`values`) reads them as a derived table under its own name.
+  // A `jsonElements` table expands its array column, which a table before it in scope holds.
+  const jsonSource = (table: Table, joined: boolean) =>
+    adaptor.jsonElementsSourceSql(
+      adaptor.columnSql(table.jsonElements!),
+      q(String(table.id)),
+      Object.keys(table.fields),
+      joined,
+    );
   const tableSource = (table: Table) =>
-    table.rows
-      ? `${adaptor.rowsSourceSql(table, table.rows)} AS ${q(String(table.id))}`
-      : `${q(String(table.sourceTable?.id ?? table.id))}${table.sourceTable ? ` AS ${q(String(table.id))}` : ""}`;
+    table.jsonElements
+      ? jsonSource(table, false)
+      : table.rows
+        ? `${adaptor.rowsSourceSql(table, table.rows)} AS ${q(String(table.id))}`
+        : `${q(String(table.sourceTable?.id ?? table.id))}${table.sourceTable ? ` AS ${q(String(table.id))}` : ""}`;
   const compile = (
     query: SelectQuery,
     outer: Map<string, Table>,
@@ -92,12 +105,12 @@ export const compileRelationalQuery = (
     };
     const ref = (field: SingleFieldBinding) => {
       checkField(field);
-      return `${q(String(field.table.id))}.${q(String(field.key))}`;
+      return adaptor.columnSql(field);
     };
     const condition = (value: NonNullable<SelectQuery["where"]>): string => {
       const visit = (value: NonNullable<SelectQuery["where"]>) => {
         if ("conditions" in value) value.conditions.forEach(visit);
-        else if (!("exists" in value)) {
+        else if (!("exists" in value) && !("expression" in value)) {
           checkField(value.field);
           if (isFieldReference(value.value)) checkField(value.value);
         }
@@ -117,6 +130,7 @@ export const compileRelationalQuery = (
             : q(String(join.table.sourceTable?.id ?? join.table.id));
           return `LEFT JOIN (SELECT *, 1 AS ${q(marker)} FROM ${source}) AS ${q(String(join.table.id))} ON ${condition(join.on)}`;
         }
+        if (join.type === "CROSS" && join.table.jsonElements) return jsonSource(join.table, true);
         if (join.type === "CROSS") return `CROSS JOIN ${tableSource(join.table)}`;
         return `INNER JOIN ${tableSource(join.table)} ON ${condition(join.on)}`;
       })
@@ -205,6 +219,7 @@ export const compileRelationalQuery = (
     const order = query.orderBy
       .map(({ field, direction }) => {
         if (direction !== "ASC" && direction !== "DESC") throw new Error("Invalid order direction");
+        if (field instanceof SqlExpression) return `${field.wrapped(adaptor)} ${direction}`;
         return adaptor.orderTermSql(ref(field as SingleFieldBinding), field as SingleFieldBinding, direction);
       })
       .join(", ");
@@ -225,7 +240,9 @@ export const compileRelationalQuery = (
         suffix += ` LIMIT ${dialect === "sqlite" ? "-1" : "18446744073709551615"}`;
       if (query.offset !== undefined) suffix += ` OFFSET ${query.offset}`;
     }
-    const grouping = query.groupBy?.length ? ` GROUP BY ${query.groupBy.map((field) => ref(field)).join(", ")}` : "";
+    const grouping = query.groupBy?.length
+      ? ` GROUP BY ${query.groupBy.map((field) => (field instanceof SqlExpression ? field.wrapped(adaptor) : ref(field))).join(", ")}`
+      : "";
     const from = `FROM ${tableSource(query.table)} ${joins}${query.where ? ` WHERE ${condition(query.where)}` : ""}${grouping}`;
     return {
       sql: `SELECT ${top}${expressions.join(", ")} ${from}${suffix}`,

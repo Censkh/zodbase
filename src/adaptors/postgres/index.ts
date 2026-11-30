@@ -247,6 +247,16 @@ export default class PostgresAdaptor<
     return sql`${select.table}`;
   }
 
+  override jsonElementsSourceSql(arraySql: string, alias: string, _keys: readonly string[], joined: boolean): string {
+    // A set-returning function may read the tables before it; LATERAL says so in a join.
+    const source = `jsonb_array_elements(COALESCE(${arraySql}, '[]'::JSONB)) AS ${alias}(${this.quoteIdentifier("value")})`;
+    return joined ? `CROSS JOIN LATERAL ${source}` : source;
+  }
+
+  override jsonElementFieldSql(alias: string, key: string): string {
+    return `(${alias}.${this.quoteIdentifier("value")} ->> ${this.valueToSql(key)})`;
+  }
+
   override buildSelectSql(select: SelectQuery, scalar = false, named = false): Statement {
     if (isRelationalQuery(select)) return this.buildRelationalSelectSql(select, scalar, named);
     return sql`SELECT ${raw(scalar ? select.fields.map((field) => this.quoteIdentifier(String(field.key))).join(", ") : this.selectFields(select.table, select.fields))}
@@ -261,7 +271,7 @@ export default class PostgresAdaptor<
                    ${raw(
                      select.orderBy.map((order) =>
                        this.orderTermSql(
-                         `${this.quoteIdentifier(String(select.table.id))}.${this.quoteIdentifier(String(order.field.key))}`,
+                         `${this.quoteIdentifier(String(select.table.id))}.${this.quoteIdentifier(String((order.field as SingleFieldBinding).key))}`,
                          order.field as SingleFieldBinding,
                          order.direction,
                        ),

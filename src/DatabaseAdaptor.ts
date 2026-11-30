@@ -110,7 +110,7 @@ export const resolveIncoming = (
 ): SelectCondition => {
   if ("conditions" in condition)
     return { ...condition, conditions: condition.conditions.map((child) => child && resolveIncoming(child, replace)) };
-  if ("exists" in condition) return condition;
+  if ("exists" in condition || "expression" in condition) return condition;
   return condition.value instanceof IncomingValue ? { ...condition, value: replace(condition.value.field) } : condition;
 };
 
@@ -122,7 +122,7 @@ export const connected = async <TAdaptor extends DatabaseAdaptor>(adaptor: TAdap
 };
 
 export const incomingFields = (condition: SelectCondition | undefined): string[] => {
-  if (!condition || "exists" in condition) return [];
+  if (!condition || "exists" in condition || "expression" in condition) return [];
   if ("conditions" in condition) return condition.conditions.flatMap((child) => incomingFields(child));
   return condition.value instanceof IncomingValue ? [String(condition.value.field.key)] : [];
 };
@@ -204,6 +204,43 @@ export default abstract class DatabaseAdaptor<TDriver = any> {
 
   subtractSql(left: string, right: string): string {
     return `(${left} - ${right})`;
+  }
+
+  /** A field as SQL: its column, or for a `jsonElements` table the element's property. */
+  columnSql(field: SingleFieldBinding, includeTable = true): string {
+    const table = field.table as Table;
+    const name = this.quoteIdentifier(String(table.id));
+    if (table.jsonElements) return this.jsonElementFieldSql(name, String(field.key));
+    return `${includeTable ? `${name}.` : ""}${this.quoteIdentifier(String(field.key))}`;
+  }
+
+  /**
+   * The rows of a JSON array column (`arraySql`) under `alias`, one an element, whose `keys`
+   * `jsonElementFieldSql` reads. `joined`: the whole join clause that adds them to the tables before
+   * it; otherwise the source alone, the first of its FROM clause.
+   */
+  jsonElementsSourceSql(_arraySql: string, _alias: string, _keys: readonly string[], _joined: boolean): string {
+    throw new Error("[zodbase] This database can't read a JSON array's elements as rows");
+  }
+
+  /** A property of the element `alias` (a quoted name) is, as text. */
+  jsonElementFieldSql(alias: string, key: string): string {
+    return `${alias}.${this.quoteIdentifier(key)}`;
+  }
+
+  /** A value as text (`castToText`). */
+  castToTextSql(value: string): string {
+    return `CAST(${value} AS TEXT)`;
+  }
+
+  /** The statement's current date and time (`currentTimestamp`). */
+  currentTimestampSql(): string {
+    return "CURRENT_TIMESTAMP";
+  }
+
+  /** A new random UUID as text (`randomUuid`). */
+  randomUuidSql(): string {
+    return "CAST(gen_random_uuid() AS TEXT)";
   }
 
   protected insertReturningSql(table: Table, position: "before-values" | "after-values"): string {
