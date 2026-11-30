@@ -30,6 +30,20 @@ export const literal = <T extends string | number | boolean | null>(value: T) =>
           : zod.string()) as unknown as zod.ZodType<T>,
   );
 
+/**
+ * A JSON document as a value: compare a JSON column with it as a document,
+ * `jsonValue(holds).equals(T.$holds)`, which a field's `equals` can't (an array there is a list
+ * of values). Each database compares it as it stores JSON.
+ */
+export const jsonValue = (value: unknown) =>
+  new SqlExpression(
+    (adaptor) =>
+      withAdaptor(adaptor, "jsonValue").jsonLiteralSql(
+        withAdaptor(adaptor, "jsonValue").valueToSql(JSON.stringify(value)),
+      ),
+    zod.unknown(),
+  );
+
 /** The text in lower case: compare case-insensitively with `lower(T.$email).equals(email)`. */
 export const lower = (value: TextOperand) =>
   new SqlExpression((adaptor) => `LOWER(${operandSql(value, adaptor)})`, zod.string());

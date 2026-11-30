@@ -89,6 +89,10 @@ export default class MysqlAdaptor<
     return `CAST(${value} AS CHAR)`;
   }
 
+  override jsonLiteralSql(json: string): string {
+    return `CAST(${json} AS JSON)`;
+  }
+
   /** Whether a subquery's JSON_TABLE needs a derived table to read the outer row's array (MySQL). */
   protected correlatesJsonTable = true;
 

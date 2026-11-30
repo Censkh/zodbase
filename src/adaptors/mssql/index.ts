@@ -80,6 +80,10 @@ export default class MssqlAdaptor extends DatabaseAdaptor<MssqlDriver> {
     return `CAST(${value} AS NVARCHAR(MAX))`;
   }
 
+  override jsonLiteralSql(json: string): string {
+    return json;
+  }
+
   override jsonElementsSourceSql(arraySql: string, alias: string, keys: readonly string[], joined: boolean): string {
     const columns = keys.map((key) => `${this.quoteIdentifier(key)} NVARCHAR(MAX) ${this.valueToSql(`$."${key}"`)}`);
     const source = `OPENJSON(${arraySql}) WITH (${columns.join(", ")}) AS ${alias}`;

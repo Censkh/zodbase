@@ -40,6 +40,7 @@ This reference summarizes the current API. Zodbase is under active development; 
 | `modulo(dividend, divisor)` | The remainder of a division. |
 | `currentTimestamp()` | The statement's current date and time; a query reading it isn't served from a query cache keyed on its text. |
 | `randomUuid()` | A new random UUID as text, made by the database. |
+| `jsonValue(value)` | A JSON document to compare a JSON column with as a document: `jsonValue(holds).equals(T.$holds)`. |
 | `jsonElements(field, name, shape)` | The elements of a JSON array of objects as a table, one row each, its `shape` keys read as text: `crossJoin` it to expand each row's array, or select from it in `exists(…)`. |
 | `.crossJoin(table)` | Pairs every row with every row of `table`. |
 | `values(table, rows)` | Literal rows read as a table under `table`'s name. |

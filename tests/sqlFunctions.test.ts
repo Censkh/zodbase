@@ -13,6 +13,7 @@ import {
   exists,
   holds,
   jsonElements,
+  jsonValue,
   literal,
   lower,
   metaStore,
@@ -256,5 +257,13 @@ describe.each(TEST_DATABASE_FACTORIES)("SQL functions: $name ($connection)", ({ 
     expect(await docs(element("color", "red"))).toEqual(["d1", "d2", "d3"]);
     expect(await docs(element("size", "10"))).toEqual(["d4"]);
     expect(await docs(element("color"), true)).toEqual(["d4", "d5"]);
+  });
+
+  it("compares a JSON column with a document as a document", async () => {
+    const { db } = context;
+    const matching = async (value: unknown) =>
+      ids((await db.select(Docs, { id: Docs.$id }).where(jsonValue(value).equals(Docs.$metadata))).results);
+    expect(await matching([{ id: "color", value: "red" }])).toEqual(["d2"]);
+    expect(await matching([{ id: "color", value: "blue" }])).toEqual([]);
   });
 });

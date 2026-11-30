@@ -118,6 +118,11 @@ export default abstract class SqliteAdaptor<TDriver> extends DatabaseAdaptor<TDr
    * A version 4 UUID from random bytes: SQLite has no UUID function. Each part draws its own bytes,
    * so every row gets a new one; an uncorrelated subquery would run once a statement.
    */
+  // JSON is stored as the text zodbase writes, so the same text is the same document.
+  override jsonLiteralSql(json: string): string {
+    return json;
+  }
+
   override jsonElementsSourceSql(arraySql: string, alias: string, _keys: readonly string[], joined: boolean): string {
     const source = `json_each(COALESCE(${arraySql}, '[]')) AS ${alias}`;
     return joined ? `CROSS JOIN ${source}` : source;

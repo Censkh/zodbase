@@ -926,6 +926,7 @@ export {
   currentTimestamp,
   holds,
   jsonElements,
+  jsonValue,
   literal,
   lower,
   modulo,

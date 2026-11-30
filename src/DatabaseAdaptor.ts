@@ -228,6 +228,11 @@ export default abstract class DatabaseAdaptor<TDriver = any> {
     return `${alias}.${this.quoteIdentifier(key)}`;
   }
 
+  /** A JSON document (`json`, a JSON text literal) as a value its JSON columns compare with (`jsonValue`). */
+  jsonLiteralSql(json: string): string {
+    return `CAST(${json} AS JSONB)`;
+  }
+
   /** A value as text (`castToText`). */
   castToTextSql(value: string): string {
     return `CAST(${value} AS TEXT)`;
