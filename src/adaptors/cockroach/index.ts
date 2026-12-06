@@ -146,6 +146,23 @@ export default class CockroachAdaptor extends PostgresAdaptor {
     }
   }
 
+  /**
+   * On a REGIONAL BY ROW table the engine keeps an index's region column implicit when the key is
+   * changed in place, however the new key names it, so PRIMARY KEY ("homeRegion", id) would stay
+   * PRIMARY KEY (id) partitioned by region, with no error. The key is changed with the table
+   * regional by table instead, where it takes the columns as given, and the locality is put back.
+   */
+  protected override async setPrimaryKey(table: Table, keys: string[]): Promise<void> {
+    const { first } = await this.execute(
+      sql`SELECT locality FROM [SHOW TABLES] WHERE table_name = ${String(table.id)} AND schema_name = current_schema()`,
+    );
+    const locality = typeof first?.locality === "string" ? first.locality : undefined;
+    if (!locality?.startsWith("REGIONAL BY ROW")) return super.setPrimaryKey(table, keys);
+    await this.execute(sql`ALTER TABLE ${table.id} SET LOCALITY REGIONAL BY TABLE IN PRIMARY REGION`);
+    await super.setPrimaryKey(table, keys);
+    await this.execute(sql`ALTER TABLE ${table.id} SET LOCALITY ${raw(locality)}`);
+  }
+
   protected override async addPrimaryKey(table: Table, key: string): Promise<void> {
     await this.execute(sql`ALTER TABLE ${table.id} ALTER PRIMARY KEY USING COLUMNS (${raw(quoteIdentifier(key))})`);
   }
@@ -229,17 +246,16 @@ export default class CockroachAdaptor extends PostgresAdaptor {
       const detail = details.get(`${row.table_name}\u0000${row.index_name}`);
       const table = schema.get(row.table_name!);
       if (!table) continue;
-      // A regional table's primary key partitions by its region column, which the engine marks as
-      // implicit even when the table declares it (PRIMARY KEY ("homeRegion", id) shows as
-      // PRIMARY KEY (id)). It is part of the key all the same; only a hidden one, crdb_region, isn't
-      // one of the table's columns, so the lookup below leaves it out.
+      // A regional table partitions every index by its region column. Where the index doesn't name
+      // that column the engine adds it as implicit, and it is no part of the key: PRIMARY KEY (id)
+      // stays unique by ID alone, so each insert asks every region whether its ID is new. A key that
+      // names it (PRIMARY KEY ("homeRegion", id)) shows it as an ordinary column.
+      if (row.implicit === "YES") continue;
       if (detail?.is_primary === true) {
         const column = table.columns.find((candidate) => candidate.name === row.column_name);
         if (column) column.primaryKey = true;
         continue;
       }
-      // Another index's implicit columns are the engine's own partitioning, not its declared ones.
-      if (row.implicit === "YES") continue;
       indexRows.push({
         table_name: row.table_name!,
         index_name: row.index_name!,

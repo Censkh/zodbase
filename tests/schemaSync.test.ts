@@ -466,7 +466,7 @@ describe.each(TEST_DATABASE_FACTORIES)("schema sync: $name ($connection)", ({ na
   );
 
   it.skipIf(engine !== "cockroach")(
-    "keeps a regional table's region column in its primary key, though the engine marks it implicit",
+    "rebuilds a regional table's key whose region column the engine left implicit",
     async () => {
       const { first } = await context.db.execute(sql`SELECT current_database() AS name`);
       await context.db.execute(sql`ALTER DATABASE ${raw(`"${first!.name}"`)} PRIMARY REGION "aws-ap-southeast-1"`);
@@ -477,29 +477,42 @@ describe.each(TEST_DATABASE_FACTORIES)("schema sync: $name ($connection)", ({ na
           .meta(metaStore([cockroachLocality({ type: "regional-by-row", regionColumn: "homeRegion" })])),
         primaryKey: ["homeRegion", "id"],
       });
-      // Made as a table that became regional by row: CockroachDB then shows its key as
-      // PRIMARY KEY (id), partitioned by "homeRegion", and marks that column implicit.
+      // Made as a table that became regional by row: CockroachDB then keeps its key as
+      // PRIMARY KEY (id), partitioned by an implicit "homeRegion", unique by ID alone, so on a
+      // cluster of several regions each insert asks every region whether its ID is new.
       await context.db.execute(
         raw(
           'CREATE TABLE "sync_regional_event" ("homeRegion" "public"."crdb_internal_region" NOT NULL, "id" STRING NOT NULL, "name" STRING NOT NULL, PRIMARY KEY ("id"))',
         ),
       );
       await context.db.execute(raw('ALTER TABLE "sync_regional_event" SET LOCALITY REGIONAL BY ROW AS "homeRegion"'));
-      const { results: shown } = await context.db.execute(
-        raw(
-          `SELECT column_name, "implicit" FROM [SHOW INDEX FROM "sync_regional_event"] WHERE index_name = 'sync_regional_event_pkey' AND NOT storing ORDER BY seq_in_index`,
-        ),
-      );
-      expect(shown).toEqual([
+      await context.db.execute(raw(`INSERT INTO "sync_regional_event" VALUES ('aws-ap-southeast-1', 'kept', 'n')`));
+      const key = async () =>
+        (
+          await context.db.execute(
+            raw(
+              `SELECT column_name, "implicit" FROM [SHOW INDEX FROM "sync_regional_event"] WHERE index_name = 'sync_regional_event_pkey' AND NOT storing ORDER BY seq_in_index`,
+            ),
+          )
+        ).results;
+      expect(await key()).toEqual([
         { column_name: "homeRegion", implicit: true },
         { column_name: "id", implicit: false },
       ]);
       const read = (await live([Events])).get("sync_regional_event")!;
-      expect(read.columns.filter((column) => column.primaryKey).map((column) => column.name)).toEqual([
-        "homeRegion",
-        "id",
-      ]);
+      expect(read.columns.filter((column) => column.primaryKey).map((column) => column.name)).toEqual(["id"]);
       expect((await adaptorOf().fetchTableColumns(Events)).results).toEqual(read.columns);
+
+      expect(await context.db.syncTables([Events])).toEqual([
+        { table: "sync_regional_event", created: false, columns: [], primaryKey: true, indexes: [], locality: false },
+      ]);
+      expect(await key()).toEqual([
+        { column_name: "homeRegion", implicit: false },
+        { column_name: "id", implicit: false },
+      ]);
+      expect((await live()).get("sync_regional_event")?.locality).toBe('REGIONAL BY ROW AS "homeRegion"');
+      const { results: rows } = await context.db.execute(raw('SELECT "homeRegion", id FROM "sync_regional_event"'));
+      expect(rows).toEqual([{ homeRegion: "aws-ap-southeast-1", id: "kept" }]);
       const tracked = trackTrips(adaptorOf());
       try {
         expect(await context.db.syncTables([Events])).toEqual([]);
