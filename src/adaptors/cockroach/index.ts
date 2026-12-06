@@ -151,13 +151,19 @@ export default class CockroachAdaptor extends PostgresAdaptor {
    * changed in place, however the new key names it, so PRIMARY KEY ("homeRegion", id) would stay
    * PRIMARY KEY (id) partitioned by region, with no error. The key is changed with the table
    * regional by table instead, where it takes the columns as given, and the locality is put back.
+   * `live` is the locality the schema read gave, when the sync read it: SHOW TABLES can take many
+   * seconds on a multi-region cluster, so a sync of many tables reads it once for all of them.
    */
-  protected override async setPrimaryKey(table: Table, keys: string[]): Promise<void> {
-    const { first } = await this.execute(
-      sql`SELECT locality FROM [SHOW TABLES] WHERE table_name = ${String(table.id)} AND schema_name = current_schema()`,
-    );
-    const locality = typeof first?.locality === "string" ? first.locality : undefined;
-    if (!locality?.startsWith("REGIONAL BY ROW")) return super.setPrimaryKey(table, keys);
+  protected override async setPrimaryKey(table: Table, keys: string[], live?: string): Promise<void> {
+    const locality =
+      live ??
+      (
+        await this.execute(
+          sql`SELECT locality FROM [SHOW TABLES] WHERE table_name = ${String(table.id)} AND schema_name = current_schema()`,
+        )
+      ).first?.locality;
+    if (typeof locality !== "string" || !locality.startsWith("REGIONAL BY ROW"))
+      return super.setPrimaryKey(table, keys);
     await this.execute(sql`ALTER TABLE ${table.id} SET LOCALITY REGIONAL BY TABLE IN PRIMARY REGION`);
     await super.setPrimaryKey(table, keys);
     await this.execute(sql`ALTER TABLE ${table.id} SET LOCALITY ${raw(locality)}`);

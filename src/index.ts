@@ -206,6 +206,11 @@ export interface TableDiff {
    * than one column, or a different key. Adaptors apply it after adding columns.
    */
   primaryKey?: string[];
+  /**
+   * Where the database places the table's rows (CockroachDB), as the live schema read gave it, so
+   * changing its key needn't read it again. Absent when the table wasn't read with its locality.
+   */
+  locality?: string;
 }
 
 const getFieldBindingsByKeys = <TTable extends Table>(
@@ -713,7 +718,7 @@ export class Database {
         throw new Error(`[zodbase] Could not read concurrently created table "${table.id}"`);
       return this.syncLiveTable(table, existing);
     }
-    const diff = this.diffTable(table, columns);
+    const diff = { ...this.diffTable(table, columns), locality: current?.locality };
     if (diff.fields.length > 0 || diff.primaryKey) {
       try {
         await this.adaptor.processDiff(table, diff);

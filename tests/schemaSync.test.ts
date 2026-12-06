@@ -503,9 +503,19 @@ describe.each(TEST_DATABASE_FACTORIES)("schema sync: $name ($connection)", ({ na
       expect(read.columns.filter((column) => column.primaryKey).map((column) => column.name)).toEqual(["id"]);
       expect((await adaptorOf().fetchTableColumns(Events)).results).toEqual(read.columns);
 
-      expect(await context.db.syncTables([Events])).toEqual([
-        { table: "sync_regional_event", created: false, columns: [], primaryKey: true, indexes: [], locality: false },
-      ]);
+      // SHOW TABLES can take many seconds on a multi-region cluster: the rekey uses the locality the
+      // schema read gave rather than reading it again.
+      const rekey = trackTrips(adaptorOf());
+      try {
+        expect(await context.db.syncTables([Events])).toEqual([
+          { table: "sync_regional_event", created: false, columns: [], primaryKey: true, indexes: [], locality: false },
+        ]);
+        expect(
+          rekey.trips.flatMap((trip) => trip.statements).filter((statement) => statement.includes("SHOW TABLES")),
+        ).toHaveLength(1);
+      } finally {
+        rekey.restore();
+      }
       expect(await key()).toEqual([
         { column_name: "homeRegion", implicit: false },
         { column_name: "id", implicit: false },

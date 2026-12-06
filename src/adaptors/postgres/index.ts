@@ -795,7 +795,7 @@ export default class PostgresAdaptor<
         }
       }
     }
-    if (diff.primaryKey) await this.setPrimaryKey(table, diff.primaryKey);
+    if (diff.primaryKey) await this.setPrimaryKey(table, diff.primaryKey, diff.locality);
   }
 
   protected async addPrimaryKey(table: Table, key: string): Promise<void> {
@@ -806,7 +806,7 @@ export default class PostgresAdaptor<
    * Makes `keys` the table's primary key, in order. The old constraint is replaced in the same
    * statement, so CockroachDB keeps no unique index of the old key (as ALTER PRIMARY KEY would).
    */
-  protected async setPrimaryKey(table: Table, keys: string[]): Promise<void> {
+  protected async setPrimaryKey(table: Table, keys: string[], _locality?: string): Promise<void> {
     const { results } = await this.execute(sql`
       SELECT constraint_name FROM information_schema.table_constraints
       WHERE table_name = ${String(table.id)} AND table_schema = current_schema() AND constraint_type = 'PRIMARY KEY'`);
