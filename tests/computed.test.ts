@@ -105,7 +105,9 @@ describe.each(TEST_DATABASE_FACTORIES)("computed columns: $name ($connection)", 
       .onConflict([table.$shelf, table.$id])
       .doUpdate();
     expect((await context.db.select(table)).results).toEqual([{ id: "item_c5", name: "plum jam", shelf: "cellar" }]);
-    await expect(context.db.insert(table, { id: "item_c5", name: "pickles", shelf: "" })).rejects.toThrow();
+    await expect(
+      Promise.resolve(context.db.insert(table, { id: "item_c5", name: "pickles", shelf: "" })),
+    ).rejects.toThrow();
   });
 
   it("refuses a column that is plain in the database but computed in its definition", async () => {
