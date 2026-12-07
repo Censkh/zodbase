@@ -998,23 +998,15 @@ export default abstract class DatabaseAdaptor<TDriver = any> {
     return options ? `GENERATED ALWAYS AS (${options.sql((key) => this.quoteIdentifier(key))}) STORED` : "";
   }
 
-  /**
-   * The primary key's columns as this database stores the key: the table's key (`getPrimaryKey`),
-   * unless the database can't key a table by some of them.
-   */
-  storedPrimaryKey(table: Pick<Table, "primaryKey" | "fields">): string[] {
-    return getPrimaryKey(table);
-  }
-
   /** Whether `field` declares the table's primary key itself: the key is that one column. */
   protected isInlinePrimaryKey(table: Table, field: { key: unknown }): boolean {
-    const keys = this.storedPrimaryKey(table);
+    const keys = getPrimaryKey(table);
     return keys.length === 1 && keys[0] === String(field.key);
   }
 
   /** The table constraint naming a primary key of more than one column, in order. */
   protected primaryKeyConstraintSql(table: Table): string | undefined {
-    const keys = this.storedPrimaryKey(table);
+    const keys = getPrimaryKey(table);
     return keys.length > 1 ? `PRIMARY KEY (${keys.map((key) => this.quoteIdentifier(key)).join(", ")})` : undefined;
   }
 

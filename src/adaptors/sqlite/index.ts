@@ -36,7 +36,7 @@ import {
 import { isRelationalQuery } from "../../RelationalQuery";
 import { type Statement, TO_SQL_SYMBOL } from "../../Statement";
 import { isSubquery } from "../../Subquery";
-import { getPrimaryKey, type LiveTableSchema, type TableIndex, writableFieldKeys } from "../../Table";
+import { type LiveTableSchema, type TableIndex, writableFieldKeys } from "../../Table";
 import { spliceNulCharacters } from "../SqlText";
 import { caseInsensitiveGlob } from "./CaseFolding";
 
@@ -113,11 +113,6 @@ const TYPE_ORDERING: Record<FieldDiffType, number> = {
   removed: 2,
 };
 
-const isComputedField = (table: Pick<Table, "fields">, key: string) => {
-  const field = (table.fields as Record<string, { schema?: zod.ZodType } | undefined>)[key];
-  return Boolean(field?.schema && getMetaItem(field.schema, computed));
-};
-
 export default abstract class SqliteAdaptor<TDriver> extends DatabaseAdaptor<TDriver> {
   /**
    * A version 4 UUID from random bytes: SQLite has no UUID function. Each part draws its own bytes,
@@ -145,26 +140,6 @@ export default abstract class SqliteAdaptor<TDriver> extends DatabaseAdaptor<TDr
   // SQLite's columns convert what they store by their affinity: a cast would turn `true` into 0.
   protected override insertSelectValueSql(value: string): string {
     return value;
-  }
-
-  /**
-   * SQLite can't key a table by a generated column, so a computed column (`computed`) is left out
-   * of a key that has other columns: being computed from the row, it can only make the key less
-   * strict, which one database's table needn't be (a regional database's key leads with its region).
-   */
-  override storedPrimaryKey(table: Pick<Table, "primaryKey" | "fields">): string[] {
-    const keys = getPrimaryKey(table);
-    const stored = keys.filter((key) => !isComputedField(table, key));
-    return stored.length ? stored : keys;
-  }
-
-  // A conflict on a key is a conflict on the columns SQLite keys the table by (`storedPrimaryKey`).
-  protected override onConflictSql(conflict: Conflict, columns: readonly string[]): string {
-    const stored = conflict.fields.filter((field) => !getMetaItem(field.schema, computed));
-    return super.onConflictSql(
-      stored.length && stored.length < conflict.fields.length ? { ...conflict, fields: stored } : conflict,
-      columns,
-    );
   }
 
   override async createTable(table: Table, name?: string) {
