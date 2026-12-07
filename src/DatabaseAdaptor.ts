@@ -822,6 +822,14 @@ export default abstract class DatabaseAdaptor<TDriver = any> {
   abstract createIndexStatement(table: Table, index: TableIndex): Statement;
 
   /**
+   * The columns an index keys rows by: all of them, except an inverted index's last column where
+   * the database has no inverted indexes (`TableIndexOptions.inverted`).
+   */
+  indexKeyFields(index: TableIndex): SingleFieldBinding[] {
+    return index.inverted ? index.fields.slice(0, -1) : index.fields;
+  }
+
+  /**
    * What tells one of a table's indexes apart from another of its name: the statement that creates
    * it, its spacing and `IF NOT EXISTS` aside. SQLite keeps it as the index's statement; others keep
    * it as the index's comment (`indexDefinitionStatements`).
@@ -851,7 +859,7 @@ export default abstract class DatabaseAdaptor<TDriver = any> {
    * (an index made before zodbase recorded them), whether both are partial.
    */
   indexMatches(table: Table, index: TableIndex, live: LiveIndexInfo): boolean {
-    const columns = index.fields.map((field) => String(field.key));
+    const columns = this.indexKeyFields(index).map((field) => String(field.key));
     if (live.unique !== Boolean(index.unique)) return false;
     if (live.columns.length !== columns.length || live.columns.some((column, i) => column !== columns[i])) return false;
     return live.definition !== undefined
@@ -990,15 +998,23 @@ export default abstract class DatabaseAdaptor<TDriver = any> {
     return options ? `GENERATED ALWAYS AS (${options.sql((key) => this.quoteIdentifier(key))}) STORED` : "";
   }
 
+  /**
+   * The primary key's columns as this database stores the key: the table's key (`getPrimaryKey`),
+   * unless the database can't key a table by some of them.
+   */
+  storedPrimaryKey(table: Pick<Table, "primaryKey" | "fields">): string[] {
+    return getPrimaryKey(table);
+  }
+
   /** Whether `field` declares the table's primary key itself: the key is that one column. */
   protected isInlinePrimaryKey(table: Table, field: { key: unknown }): boolean {
-    const keys = getPrimaryKey(table);
+    const keys = this.storedPrimaryKey(table);
     return keys.length === 1 && keys[0] === String(field.key);
   }
 
   /** The table constraint naming a primary key of more than one column, in order. */
   protected primaryKeyConstraintSql(table: Table): string | undefined {
-    const keys = getPrimaryKey(table);
+    const keys = this.storedPrimaryKey(table);
     return keys.length > 1 ? `PRIMARY KEY (${keys.map((key) => this.quoteIdentifier(key)).join(", ")})` : undefined;
   }
 

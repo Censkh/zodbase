@@ -826,7 +826,11 @@ export default class PostgresAdaptor<
   }
 
   protected indexKeysSql(index: TableIndex): Statement {
-    const columns = raw(index.fields.map((field) => quoteIdentifier(String(field.key))).join(", "));
+    const columns = raw(
+      this.indexKeyFields(index)
+        .map((field) => quoteIdentifier(String(field.key)))
+        .join(", "),
+    );
     const predicate = index.where
       ? sql` WHERE ${buildConditionSql(this, index.where, { doubleQuote: true, includeTable: false })}`
       : raw("");

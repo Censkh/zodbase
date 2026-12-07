@@ -1,5 +1,5 @@
 import * as zod from "zod";
-import { backfill, createTable, foreignKey, metaStore, primaryKey, sql } from "../src";
+import { backfill, createTable, foreignKey, metaStore, primaryKey, raw, sql } from "../src";
 import {
   acquireCockroachTestContainer,
   releaseCockroachTestContainer,
@@ -124,6 +124,51 @@ describe("CockroachDB schema synchronization contract", () => {
       ).results.filter((row) => row.index_name === "cockroach_email_partial" && !row.storing),
     ).toHaveLength(1);
   }, 30_000);
+
+  it("builds an inverted index that a contains condition reads, once, whether made with its table or later", async () => {
+    const define = () => {
+      const table = createTable({
+        id: "cockroach_tagged",
+        schema: zod.object({ id: zod.string(), projectId: zod.string(), tags: zod.array(zod.string()) }),
+      });
+      table.addIndex("cockroach_tagged_project_tags", [table.$projectId, table.$tags], { inverted: true });
+      return table;
+    };
+    const plain = createTable({ id: "cockroach_tagged", schema: define().schema });
+    for (const first of [define(), plain]) {
+      await context.db.execute(sql`DROP TABLE IF EXISTS "cockroach_tagged"`);
+      await context.db.syncTables([first]);
+      const Tagged = define();
+      await context.db.syncTables([Tagged]);
+      // Read back as the index it declared, so syncing again changes nothing.
+      expect(await context.db.syncTables([Tagged])).toEqual([]);
+      for (let row = 0; row < 50; row++)
+        await context.db.insert(Tagged, {
+          id: String(row),
+          projectId: row % 2 ? "a" : "b",
+          tags: row === 7 ? ["rare"] : ["common"],
+        });
+      const query = context.db
+        .select(Tagged, { id: Tagged.$id })
+        .where(Tagged.$projectId.equals("a").and(Tagged.$tags.contains("rare")));
+      expect((await query).results).toEqual([{ id: "7" }]);
+      // The statement `contains` builds there (PostgresAdaptor.buildJsonArrayContainsSql).
+      const plan = (
+        await context.db.execute(
+          raw(`EXPLAIN SELECT id FROM cockroach_tagged WHERE "projectId" = 'a' AND tags @> '["rare"]'::jsonb`),
+        )
+      ).results
+        .map((row) => String((row as { info: string }).info))
+        .join("\n");
+      expect(plan).toContain("cockroach_tagged@cockroach_tagged_project_tags");
+      const { results: kinds } = await context.db.execute(
+        raw(
+          "SELECT am.amname AS method FROM pg_class c JOIN pg_am am ON am.oid = c.relam WHERE c.relname = 'cockroach_tagged_project_tags'",
+        ),
+      );
+      expect(kinds).toEqual([{ method: "inverted" }]);
+    }
+  }, 60_000);
 
   it("migrates an existing table to a cascading foreign key", async () => {
     const ParentTable = createTable({

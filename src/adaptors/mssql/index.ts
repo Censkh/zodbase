@@ -416,7 +416,9 @@ export default class MssqlAdaptor extends DatabaseAdaptor<MssqlDriver> {
   }
 
   createIndexStatement(table: Table, index: TableIndex): Statement {
-    const fields = index.fields.map((field) => this.quoteIdentifier(String(field.key))).join(", ");
+    const fields = this.indexKeyFields(index)
+      .map((field) => this.quoteIdentifier(String(field.key)))
+      .join(", ");
     return raw(
       `CREATE ${index.unique ? "UNIQUE " : ""}INDEX ${this.quoteIdentifier(index.id)} ON ${this.quoteIdentifier(String(table.id))} (${fields})${index.where ? ` WHERE ${buildConditionSql(this, index.where, { includeTable: false })[TO_SQL_SYMBOL]()}` : ""}`,
     );

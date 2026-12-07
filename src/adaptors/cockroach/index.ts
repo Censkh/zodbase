@@ -3,9 +3,9 @@ import { getMetaItem } from "zod-meta";
 import type DatabaseAdaptor from "../../DatabaseAdaptor";
 import { quoteIdentifier } from "../../Escaping";
 import { computed, raw, sql, type Table } from "../../index";
-import type { SelectQuery } from "../../QueryBuilder";
+import type { SelectQuery, SingleFieldBinding } from "../../QueryBuilder";
 import { type Statement, TO_SQL_SYMBOL } from "../../Statement";
-import type { LiveTableSchema, TableSyncChanges } from "../../Table";
+import type { LiveTableSchema, TableIndex, TableSyncChanges } from "../../Table";
 import PostgresAdaptor, {
   addLiveIndexes,
   type LiveIndexRow,
@@ -14,6 +14,9 @@ import PostgresAdaptor, {
 } from "../postgres";
 import { spliceNulCharacters } from "../SqlText";
 import { cockroachLocality, cockroachRegion } from "./metadata";
+
+/** What an index's statement names it before `INDEX`. */
+const indexKind = (index: TableIndex) => (index.unique ? "UNIQUE " : index.inverted ? "INVERTED " : "");
 
 export default class CockroachAdaptor extends PostgresAdaptor {
   // Materialized CTE buffers disable Cockroach's auto-commit fast path for these inserts.
@@ -95,8 +98,7 @@ export default class CockroachAdaptor extends PostgresAdaptor {
 
   private createIndexedTableStatements(table: Table, ifNotExists: boolean): Statement[] {
     const indexes = table.indexes.map(
-      (index) =>
-        sql`${raw(index.unique ? "UNIQUE " : "")}INDEX ${raw(quoteIdentifier(index.id))} ${this.indexKeysSql(index)}`,
+      (index) => sql`${raw(indexKind(index))}INDEX ${raw(quoteIdentifier(index.id))} ${this.indexKeysSql(index)}`,
     );
     return [
       this.withLocality(table, this.createTableDefinition(table, undefined, indexes, ifNotExists)),
@@ -277,6 +279,16 @@ export default class CockroachAdaptor extends PostgresAdaptor {
       if (table && row.locality) table.locality = row.locality;
     }
     return schema;
+  }
+
+  /** An inverted index keys rows by every column, its last by the values it holds. */
+  override indexKeyFields(index: TableIndex): SingleFieldBinding[] {
+    return index.fields;
+  }
+
+  override createIndexStatement(table: Table, index: TableIndex): Statement {
+    return sql`CREATE ${raw(indexKind(index))}INDEX IF NOT EXISTS ${raw(quoteIdentifier(index.id))}
+      ON ${table.id} ${this.indexKeysSql(index)}`;
   }
 
   protected override indexReference(table: Table, name: string): string {

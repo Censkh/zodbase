@@ -56,6 +56,34 @@ describe("indexes", () => {
     });
   });
 
+  it("indexes an inverted index's leading columns where the database has no inverted indexes", async () => {
+    const define = () => {
+      const table = createTable({
+        id: "tagged",
+        schema: zod.object({ id: zod.string(), projectId: zod.string(), tags: zod.array(zod.string()) }),
+      });
+      table.addIndex("tagged_project_tags", [table.$projectId, table.$tags], { inverted: true });
+      return table;
+    };
+    const { db, rawDb } = createTestDatabase();
+    await db.syncTables([define()]);
+    expect(rawDb.query("PRAGMA index_info(tagged_project_tags)").all()).toMatchObject([{ name: "projectId" }]);
+    expect(await db.syncTables([define()])).toEqual([]);
+    const Tagged = define();
+    await db.insert(Tagged, { id: "1", projectId: "a", tags: ["rare"] });
+    expect((await db.select(Tagged, { id: Tagged.$id }).where(Tagged.$tags.contains("rare"))).results).toEqual([
+      { id: "1" },
+    ]);
+  });
+
+  it("refuses an inverted index that is unique or has no ordinary column", () => {
+    const table = createAssetTable();
+    expect(() => table.addIndex("bad", [table.$projectId, table.$status], { inverted: true, unique: true })).toThrow(
+      "can't be unique",
+    );
+    expect(() => table.addIndex("bad", [table.$status], { inverted: true })).toThrow("can't be unique");
+  });
+
   it("creates indexes added after the table already exists", async () => {
     const { db, rawDb } = createTestDatabase();
 

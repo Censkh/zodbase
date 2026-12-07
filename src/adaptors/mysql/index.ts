@@ -587,7 +587,9 @@ export default class MysqlAdaptor<
     return sql`
           CREATE ${raw(index.unique ? "UNIQUE " : "")}INDEX ${raw(this.quoteIdentifier(index.id))}
           ON ${raw(this.quoteIdentifier(String(table.id)))} (${raw(
-            index.fields.map((field) => this.quoteIdentifier(String(field.key))).join(", "),
+            this.indexKeyFields(index)
+              .map((field) => this.quoteIdentifier(String(field.key)))
+              .join(", "),
           )})
         `;
   }

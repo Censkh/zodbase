@@ -120,6 +120,13 @@ export type Table<
 export interface TableIndexOptions {
   unique?: boolean;
   where?: SelectCondition;
+  /**
+   * Indexes the last column, a JSON column, by the values it holds, after the ordinary columns
+   * before it, so a `contains` condition on it with equality on those reads only the rows that
+   * match: an inverted index on CockroachDB. Other databases index the columns before it the
+   * ordinary way, and `contains` works there without the index. It can't be unique.
+   */
+  inverted?: boolean;
 }
 
 export interface TableIndex extends TableIndexOptions {
@@ -198,7 +205,9 @@ export const createTable = <TValue extends zod.infer<TSchema>, TName extends str
       [TO_SQL_SYMBOL]: () => quoteIdentifier(options.id),
     }),
     [TO_SQL_SYMBOL]: () => quoteIdentifier(options.id),
-    addIndex(id: string, fields: SingleFieldBinding[], indexOptions = {}) {
+    addIndex(id: string, fields: SingleFieldBinding[], indexOptions: TableIndexOptions = {}) {
+      if (indexOptions.inverted && (indexOptions.unique || fields.length < 2))
+        throw new Error(`[zodbase] Inverted index '${id}' must lead with an ordinary column and can't be unique`);
       this.indexes.push({
         id,
         fields,
