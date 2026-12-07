@@ -389,6 +389,11 @@ export default abstract class DatabaseAdaptor<TDriver = any> {
    * and SQLite write it, for rows that give `columns`.
    */
   protected onConflictSql(conflict: Conflict, columns: readonly string[]): string {
+    // A conflict on a key is one on the columns the database keys the table by (`storedPrimaryKey`).
+    if (!this.keysByComputedColumns) {
+      const stored = conflict.fields.filter((field) => !getMetaItem(field.schema, computed));
+      if (stored.length && stored.length < conflict.fields.length) conflict = { ...conflict, fields: stored };
+    }
     const quote = (name: string) => this.quoteIdentifier(name);
     const target = `(${conflict.fields.map((field) => quote(String(field.key))).join(", ")})${
       conflict.where
@@ -998,15 +1003,35 @@ export default abstract class DatabaseAdaptor<TDriver = any> {
     return options ? `GENERATED ALWAYS AS (${options.sql((key) => this.quoteIdentifier(key))}) STORED` : "";
   }
 
+  /**
+   * Whether the database can key a table by a computed column (`computed`). Where it can't, such a
+   * column is left out of a key that has other columns: computed from the row, it can only make the
+   * key less strict, which a table in one database needn't be (a key that leads with a computed
+   * region is for a database that places rows by it).
+   */
+  protected keysByComputedColumns = true;
+
+  /** The primary key's columns as this database stores the key (`keysByComputedColumns`). */
+  storedPrimaryKey(table: Pick<Table, "primaryKey" | "fields">): string[] {
+    const keys = getPrimaryKey(table);
+    if (this.keysByComputedColumns) return keys;
+    const fields = table.fields as Record<string, { schema?: zod.ZodType } | undefined>;
+    const stored = keys.filter((key) => {
+      const schema = fields[key]?.schema;
+      return !(schema && getMetaItem(schema, computed));
+    });
+    return stored.length ? stored : keys;
+  }
+
   /** Whether `field` declares the table's primary key itself: the key is that one column. */
   protected isInlinePrimaryKey(table: Table, field: { key: unknown }): boolean {
-    const keys = getPrimaryKey(table);
+    const keys = this.storedPrimaryKey(table);
     return keys.length === 1 && keys[0] === String(field.key);
   }
 
   /** The table constraint naming a primary key of more than one column, in order. */
   protected primaryKeyConstraintSql(table: Table): string | undefined {
-    const keys = getPrimaryKey(table);
+    const keys = this.storedPrimaryKey(table);
     return keys.length > 1 ? `PRIMARY KEY (${keys.map((key) => this.quoteIdentifier(key)).join(", ")})` : undefined;
   }
 

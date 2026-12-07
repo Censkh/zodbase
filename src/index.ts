@@ -56,7 +56,6 @@ import type {
 } from "./QueryBuilder";
 import { type Statement, TO_SQL_SYMBOL, type ToSql } from "./Statement";
 import {
-  getPrimaryKey,
   type LiveTableSchema,
   type SchemaDrift,
   type SchemaTableInfo,
@@ -795,7 +794,7 @@ export class Database {
     }
 
     // A one-column key keeps its own field's change; any other key change is the table's.
-    const expectedPrimaryKey = getPrimaryKey(table);
+    const expectedPrimaryKey = this.adaptor.storedPrimaryKey(table);
     const remotePrimaryKey = remoteColumns.filter((column) => column.primaryKey).map((column) => column.name);
     const samePrimaryKey =
       remotePrimaryKey.length === expectedPrimaryKey.length &&

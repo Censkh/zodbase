@@ -9,6 +9,8 @@ export default class MariaDbAdaptor extends MysqlAdaptor {
   protected override textCollation = "utf8mb4_nopad_bin";
   // MariaDB reads the outer row in JSON_TABLE itself, and allows no outer references in a derived table.
   protected override correlatesJsonTable = false;
+  // MariaDB can't key a table by a generated column.
+  protected override keysByComputedColumns = false;
 
   // JSON is stored as the text zodbase writes (typeToSql), so the same text is the same document.
   override jsonLiteralSql(json: string): string {

@@ -142,6 +142,9 @@ export default abstract class SqliteAdaptor<TDriver> extends DatabaseAdaptor<TDr
     return value;
   }
 
+  // SQLite can't key a table by a generated column.
+  protected override keysByComputedColumns = false;
+
   override async createTable(table: Table, name?: string) {
     await this.execute(raw("PRAGMA foreign_keys = ON"));
     return super.createTable(table, name);

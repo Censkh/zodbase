@@ -93,6 +93,21 @@ describe.each(TEST_DATABASE_FACTORIES)("computed columns: $name ($connection)", 
     expect((await context.db.select(table)).results).toEqual([{ id: "item_a3", name: "chair", shelf: "attic" }]);
   });
 
+  it("keys a table by a computed column and another, and upserts on that key", async () => {
+    // SQLite and MariaDB can't key a table by a generated column: they key it by the other alone.
+    const table = createTable({ id: tableId, primaryKey: ["shelf", "id"], schema: shelvedSchema });
+    expect(await context.db.syncTable(table)).toMatchObject({ created: true });
+    // The key it stores is the key it is defined with, so another sync changes nothing.
+    expect(await context.db.syncTable(table)).toBeUndefined();
+    await context.db.insert(table, { id: "item_c5", name: "jam", shelf: "" });
+    await context.db
+      .insert(table, { id: "item_c5", name: "plum jam", shelf: "" })
+      .onConflict([table.$shelf, table.$id])
+      .doUpdate();
+    expect((await context.db.select(table)).results).toEqual([{ id: "item_c5", name: "plum jam", shelf: "cellar" }]);
+    await expect(context.db.insert(table, { id: "item_c5", name: "pickles", shelf: "" })).rejects.toThrow();
+  });
+
   it("refuses a column that is plain in the database but computed in its definition", async () => {
     const plain = createTable({
       id: tableId,
