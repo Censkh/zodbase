@@ -61,6 +61,7 @@ import {
   type SchemaTableInfo,
   type Table,
   type TableColumnInfo,
+  type TablePlan,
   type TableSyncChanges,
 } from "./Table";
 import { isZodRequired, isZodTypeExtends } from "./ZodUtils";
@@ -427,6 +428,40 @@ const ENDED_TRANSACTION = new Proxy({} as DatabaseAdaptor, {
   },
 });
 
+/** A statement that only reads, which planning runs; every other one it records instead. */
+const READ_ONLY_STATEMENT = /^\s*(SELECT|SHOW|EXPLAIN|PRAGMA)\b/i;
+
+/**
+ * The adaptor as planning sees it (`Database.planTables`): reads run, and each statement that would
+ * write is handed to `record` and reports no rows. Its own methods call back into it, so a sync's
+ * schema changes, backfills and batches all land in `record`.
+ */
+const planningAdaptor = (adaptor: DatabaseAdaptor, record: (statement: string) => void): DatabaseAdaptor => {
+  const text = (statement: Statement) => statement[TO_SQL_SYMBOL]().trim();
+  const skipped = (): SqlResult => ({ results: [], first: undefined, timings: { wallTimeMs: 0 } }) as SqlResult;
+  const proxy: DatabaseAdaptor = new Proxy(adaptor, {
+    get(target, property, receiver) {
+      if (property === "execute")
+        return async (statement: Statement) => {
+          if (READ_ONLY_STATEMENT.test(text(statement))) return target.execute(statement);
+          record(text(statement));
+          return skipped();
+        };
+      if (property === "executeTogether")
+        return async (statements: readonly Statement[]) => {
+          if (statements.every((statement) => READ_ONLY_STATEMENT.test(text(statement))))
+            return target.executeTogether(statements);
+          for (const statement of statements) record(text(statement));
+          return statements.map(skipped);
+        };
+      if (property === "transaction")
+        return <TResult>(callback: (transaction: DatabaseAdaptor) => Promise<TResult>) => callback(proxy);
+      return Reflect.get(target, property, receiver);
+    },
+  });
+  return proxy;
+};
+
 export class Database {
   private readonly options: ResolvedDatabaseOptions;
   private readonly loads = new Map<string, PendingLoads>();
@@ -686,20 +721,57 @@ export class Database {
    * changed, one entry per table it changed.
    */
   async syncTables(tables: readonly Table[]): Promise<TableSyncChanges[]> {
-    await this.connected();
-    const live = await this.adaptor.fetchLiveSchema(tables);
+    return this.syncTablesWith(await this.connected(), tables);
+  }
+
+  /**
+   * What `syncTables` would do now, without doing it: for each table it would change, the
+   * statements it would run, in order. It reads the schema (and whether a table it would backfill
+   * holds rows) as `syncTables` does and runs nothing that writes, so a caller can decide whether to
+   * go ahead, say by how much work each statement would do on the live database. A statement that
+   * depends on one before it (indexes after a rebuilt key) is planned from the schema as it is.
+   */
+  async planTables(tables: readonly Table[]): Promise<TablePlan[]> {
+    const adaptor = await this.connected();
+    const plans: TablePlan[] = [];
+    let planned: string[] = [];
+    await this.syncTablesWith(
+      planningAdaptor(adaptor, (statement) => planned.push(statement)),
+      tables,
+      () => {
+        planned = [];
+      },
+      (change) => plans.push({ ...change, statements: planned }),
+    );
+    return plans;
+  }
+
+  private async syncTablesWith(
+    adaptor: DatabaseAdaptor,
+    tables: readonly Table[],
+    onTable?: () => void,
+    onChange?: (change: TableSyncChanges) => void,
+  ): Promise<TableSyncChanges[]> {
+    const live = await adaptor.fetchLiveSchema(tables);
     const changes: TableSyncChanges[] = [];
     for (const table of tables) {
+      onTable?.();
       // `null`: the database doesn't hold it; `undefined`: the adaptor reads tables one at a time.
       const current = live ? (live.get(String(table.id)) ?? null) : undefined;
-      const change = await this.syncLiveTable(table, current);
-      if (change.created || change.columns.length || change.primaryKey || change.indexes.length || change.locality)
+      const change = await this.syncLiveTable(adaptor, table, current);
+      if (change.created || change.columns.length || change.primaryKey || change.indexes.length || change.locality) {
         changes.push(change);
+        onChange?.(change);
+      }
     }
     return changes;
   }
 
-  private async syncLiveTable(table: Table, current: LiveTableSchema | null | undefined): Promise<TableSyncChanges> {
+  private async syncLiveTable(
+    adaptor: DatabaseAdaptor,
+    table: Table,
+    current: LiveTableSchema | null | undefined,
+  ): Promise<TableSyncChanges> {
     const change: TableSyncChanges = {
       table: String(table.id),
       created: false,
@@ -708,31 +780,31 @@ export class Database {
       indexes: [],
       locality: false,
     };
-    const columns = current === undefined ? (await this.adaptor.fetchTableColumns(table)).results : current?.columns;
+    const columns = current === undefined ? (await adaptor.fetchTableColumns(table)).results : current?.columns;
     if (!columns?.length) {
-      const created = await this.adaptor.createMissingTable(table);
+      const created = await adaptor.createMissingTable(table);
       if (created) return { ...change, ...created, created: true };
-      const existing = (await this.adaptor.fetchLiveSchema([table]))?.get(String(table.id));
+      const existing = (await adaptor.fetchLiveSchema([table]))?.get(String(table.id));
       if (!existing?.columns.length)
         throw new Error(`[zodbase] Could not read concurrently created table "${table.id}"`);
-      return this.syncLiveTable(table, existing);
+      return this.syncLiveTable(adaptor, table, existing);
     }
     const diff = { ...this.diffTable(table, columns), locality: current?.locality };
     if (diff.fields.length > 0 || diff.primaryKey) {
       try {
-        await this.adaptor.processDiff(table, diff);
+        await adaptor.processDiff(table, diff);
       } catch (error) {
         // Dropped since it was read: created as it is now defined.
-        if ((await this.adaptor.fetchTableColumns(table)).results.length) throw error;
-        return this.syncLiveTable(table, null);
+        if ((await adaptor.fetchTableColumns(table)).results.length) throw error;
+        return this.syncLiveTable(adaptor, table, null);
       }
       change.columns = diff.fields.map((field) => String(field.key));
       change.primaryKey = Boolean(diff.primaryKey);
     }
     // Changing columns can drop the indexes on them, so those are read again.
     const changedColumns = change.columns.length > 0 || change.primaryKey;
-    change.indexes = await this.adaptor.syncTableIndexes(table, changedColumns ? undefined : current?.indexes);
-    change.locality = await this.adaptor.syncTableLocality(table, current ?? undefined);
+    change.indexes = await adaptor.syncTableIndexes(table, changedColumns ? undefined : current?.indexes);
+    change.locality = await adaptor.syncTableLocality(table, current ?? undefined);
     return change;
   }
 

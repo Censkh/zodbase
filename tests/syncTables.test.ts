@@ -68,6 +68,30 @@ describe.each(TEST_DATABASE_FACTORIES)("syncTables: $name ($connection)", ({ nam
     });
   });
 
+  it("plans what a sync would change, with its statements, changing nothing until the sync", async () => {
+    await context.db.syncTables([OwnerTable, WidgetTable]);
+    await context.db.insert(OwnerTable, { id: "owner" });
+    await context.db.insert(WidgetTable, { id: "widget", ownerId: "owner", name: "Widget" });
+    const before = await context.db.describeSchema();
+    const next = [OwnerTable, NextWidgetTable, GadgetTable];
+
+    const plans = await context.db.planTables(next);
+
+    expect(await context.db.describeSchema()).toEqual(before);
+    const widget = plans.find((plan) => plan.table === "sync_widget");
+    expect(widget?.statements.some((statement) => statement.includes("colour"))).toBe(true);
+    expect(widget?.statements.some((statement) => statement.includes("sync_widget_owner_colour"))).toBe(true);
+    expect(
+      plans
+        .find((plan) => plan.table === "sync_gadget")
+        ?.statements.some((statement) => statement.includes("sync_gadget")),
+    ).toBe(true);
+    // The sync then does what was planned, table for table.
+    const synced = await context.db.syncTables(next);
+    expect(plans.map(({ statements: _statements, ...change }) => change)).toEqual(synced);
+    expect(await context.db.planTables(next)).toEqual([]);
+  });
+
   it("restores an index dropped from an otherwise current table", async () => {
     await context.db.syncTables([OwnerTable, WidgetTable]);
     await context.db.execute(

@@ -69,6 +69,11 @@ export interface TableSyncChanges {
   locality: boolean;
 }
 
+/** What syncing a table would change (`Database.planTables`), with the statements it would run. */
+export interface TablePlan extends TableSyncChanges {
+  statements: string[];
+}
+
 export interface SchemaIndexInfo {
   name: string;
   unique: boolean;
