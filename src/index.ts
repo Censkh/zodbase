@@ -428,40 +428,6 @@ const ENDED_TRANSACTION = new Proxy({} as DatabaseAdaptor, {
   },
 });
 
-/** A statement that only reads, which planning runs; every other one it records instead. */
-const READ_ONLY_STATEMENT = /^\s*(SELECT|SHOW|EXPLAIN|PRAGMA)\b/i;
-
-/**
- * The adaptor as planning sees it (`Database.planTables`): reads run, and each statement that would
- * write is handed to `record` and reports no rows. Its own methods call back into it, so a sync's
- * schema changes, backfills and batches all land in `record`.
- */
-const planningAdaptor = (adaptor: DatabaseAdaptor, record: (statement: string) => void): DatabaseAdaptor => {
-  const text = (statement: Statement) => statement[TO_SQL_SYMBOL]().trim();
-  const skipped = (): SqlResult => ({ results: [], first: undefined, timings: { wallTimeMs: 0 } }) as SqlResult;
-  const proxy: DatabaseAdaptor = new Proxy(adaptor, {
-    get(target, property, receiver) {
-      if (property === "execute")
-        return async (statement: Statement) => {
-          if (READ_ONLY_STATEMENT.test(text(statement))) return target.execute(statement);
-          record(text(statement));
-          return skipped();
-        };
-      if (property === "executeTogether")
-        return async (statements: readonly Statement[]) => {
-          if (statements.every((statement) => READ_ONLY_STATEMENT.test(text(statement))))
-            return target.executeTogether(statements);
-          for (const statement of statements) record(text(statement));
-          return statements.map(skipped);
-        };
-      if (property === "transaction")
-        return <TResult>(callback: (transaction: DatabaseAdaptor) => Promise<TResult>) => callback(proxy);
-      return Reflect.get(target, property, receiver);
-    },
-  });
-  return proxy;
-};
-
 export class Database {
   private readonly options: ResolvedDatabaseOptions;
   private readonly loads = new Map<string, PendingLoads>();
@@ -736,7 +702,7 @@ export class Database {
     const plans: TablePlan[] = [];
     let planned: string[] = [];
     await this.syncTablesWith(
-      planningAdaptor(adaptor, (statement) => planned.push(statement)),
+      adaptor.planning((statement) => planned.push(statement)),
       tables,
       () => {
         planned = [];

@@ -174,6 +174,35 @@ export default abstract class DatabaseAdaptor<TDriver = any> {
     await this.opening;
   }
 
+  /**
+   * This adaptor as `Database.planTables` uses it: reads run, and each statement that would write
+   * is handed to `record` and reports no rows. It inherits everything else, so the sync's own
+   * schema changes, backfills and batches, which call back into it, all land in `record`. Wrappers
+   * that call this adaptor's methods on it directly can't run a write past it, as they would past
+   * a proxy of the adaptor. Nothing else should use the returned adaptor.
+   */
+  planning(record: (statement: string) => void): DatabaseAdaptor {
+    const adaptor = this as unknown as DatabaseAdaptor;
+    const text = (statement: Statement) => statement[TO_SQL_SYMBOL]().trim();
+    const reads = (statement: Statement) => /^\s*(SELECT|SHOW|EXPLAIN|PRAGMA)\b/i.test(text(statement));
+    const skipped = () => ({ results: [], first: undefined, timings: { wallTimeMs: 0 } }) as unknown as SqlResult;
+    const planner: DatabaseAdaptor = Object.create(adaptor);
+    Object.assign(planner, {
+      execute: async (statement: Statement) => {
+        if (reads(statement)) return adaptor.execute(statement);
+        record(text(statement));
+        return skipped();
+      },
+      executeTogether: async (statements: readonly Statement[]) => {
+        if (statements.every(reads)) return adaptor.executeTogether(statements);
+        for (const statement of statements) record(text(statement));
+        return statements.map(skipped);
+      },
+      transaction: <TResult>(callback: (transaction: DatabaseAdaptor) => Promise<TResult>) => callback(planner),
+    });
+    return planner;
+  }
+
   /** This adaptor's options for one running on `driver`, already open: a transaction's client, say. */
   protected optionsFor<TOther>(driver: TOther): DatabaseAdaptorOptions<TOther> {
     const { driver: _driver, lazy: _lazy, ...rest } = this.options;
