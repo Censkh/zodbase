@@ -61,8 +61,9 @@ On PostgreSQL and CockroachDB, `db.with(table, db.update(…).where(…).returni
 
 Use Bun 1.4.2 or newer and Docker, then run `bun run test` (or
 `bun run test:compiled` for compiled Zod). The runner starts one container per
-server database, shares their connection details with two isolated test-file
+server database, shares their connection details with four isolated test-file
 workers, and stops the containers when the run finishes, fails, or is interrupted.
+The databases live in memory, so they need no disk and a run does not wait on it.
 Every test retains its own database; schema/migration tests still create real
 fresh databases rather than reusing tables or rolling back DDL.
 

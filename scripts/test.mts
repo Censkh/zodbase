@@ -8,7 +8,7 @@ import {
 const startedAt = performance.now();
 const args = process.argv.slice(2);
 const compiled = args.includes("--compiled");
-const workers = process.env.ZODBASE_TEST_WORKERS ?? "2";
+const workers = process.env.ZODBASE_TEST_WORKERS ?? "4";
 if (!/^[1-9]\d*$/.test(workers)) throw new Error("ZODBASE_TEST_WORKERS must be a positive integer");
 let child: ReturnType<typeof Bun.spawn> | undefined;
 let signal: "SIGINT" | "SIGTERM" | undefined;

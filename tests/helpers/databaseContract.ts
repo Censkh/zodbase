@@ -203,10 +203,16 @@ let cockroachContainer: StartedCockroachDbContainer | undefined;
 let cockroachContainerPromise: Promise<StartedCockroachDbContainer> | undefined;
 let cockroachSuiteLeases = 0;
 
+// Every container here is disposable, so each keeps its data in memory: creating and dropping a
+// database per test otherwise spends most of the run waiting on disk syncs.
 export const acquirePostgresTestContainer = async (): Promise<void> => {
   if (sharedDatabases) return;
   postgresSuiteLeases += 1;
-  postgresContainerPromise ??= new PostgreSqlContainer("postgres:17-alpine").withStartupTimeout(120_000).start();
+  postgresContainerPromise ??= new PostgreSqlContainer("postgres:17-alpine")
+    .withTmpFs({ "/var/lib/postgresql/data": "rw" })
+    .withCommand(["postgres", "-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off"])
+    .withStartupTimeout(120_000)
+    .start();
   postgresContainer = await postgresContainerPromise;
 };
 
@@ -228,6 +234,7 @@ export const acquireMysqlTestContainers = async (): Promise<void> => {
     .withUsername("test")
     .withUserPassword("test-password")
     .withRootPassword("root-password")
+    .withTmpFs({ "/var/lib/mysql": "rw" })
     .withStartupTimeout(120_000)
     .start();
   mariadbContainerPromise ??= new MySqlContainer("mariadb:11.8")
@@ -235,6 +242,7 @@ export const acquireMysqlTestContainers = async (): Promise<void> => {
     .withUsername("test")
     .withUserPassword("test-password")
     .withRootPassword("root-password")
+    .withTmpFs({ "/var/lib/mysql": "rw" })
     .withStartupTimeout(120_000)
     .start();
   const results = await Promise.allSettled([
@@ -260,6 +268,27 @@ export const releaseMysqlTestContainers = async (): Promise<void> => {
   }
 };
 
+// CockroachDB's own advice for test clusters: don't let the schema-change jobs and ranges of dropped
+// databases pile up over the run, or gather statistics on tables that live for one test.
+// https://www.cockroachlabs.com/docs/stable/local-testing
+const COCKROACH_TEST_SETTINGS = [
+  "SET CLUSTER SETTING sql.stats.automatic_collection.enabled = false",
+  "SET CLUSTER SETTING jobs.registry.interval.adopt = '1s'",
+  "SET CLUSTER SETTING jobs.retention_time = '15s'",
+  "SET CLUSTER SETTING kv.range_merge.queue_interval = '50ms'",
+  "SET CLUSTER SETTING kv.range_split.by_load_merge_delay = '5s'",
+];
+
+const applyCockroachTestSettings = async (uri: string): Promise<void> => {
+  const client = new Client({ connectionString: uri });
+  await client.connect();
+  try {
+    for (const setting of COCKROACH_TEST_SETTINGS) await client.query(setting);
+  } finally {
+    await client.end();
+  }
+};
+
 export const acquireCockroachTestContainer = async (): Promise<void> => {
   if (sharedDatabases) return;
   cockroachSuiteLeases += 1;
@@ -269,11 +298,16 @@ export const acquireCockroachTestContainer = async (): Promise<void> => {
       "--insecure",
       "--http-addr=0.0.0.0:26258",
       "--locality=region=aws-ap-southeast-1,zone=a",
+      "--store=type=mem,size=2GiB",
     ])
     .withDatabase("defaultdb")
     .withUsername("root")
     .withStartupTimeout(120_000)
-    .start();
+    .start()
+    .then(async (container) => {
+      await applyCockroachTestSettings(container.getConnectionUri());
+      return container;
+    });
   cockroachContainer = await cockroachContainerPromise;
 };
 
