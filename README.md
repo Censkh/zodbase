@@ -59,7 +59,7 @@ On PostgreSQL and CockroachDB, `db.with(table, db.update(…).where(…).returni
 
 ## Running tests
 
-Use Bun 1.4.2 or newer and Docker, then run `bun run test` (or
+Use Bun 1.5.0 or newer and Docker, then run `bun run test` (or
 `bun run test:compiled` for compiled Zod). The runner starts one container per
 server database, shares their connection details with four isolated test-file
 workers, and stops the containers when the run finishes, fails, or is interrupted.
