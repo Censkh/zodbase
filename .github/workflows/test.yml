@@ -30,7 +30,9 @@ jobs:
         with:
           bun-version: "1.5.0"
       - run: bun install
-      - run: bun add --dev --no-save --exact zod@${{ matrix.zod-version }}
+      # An override, so zod-meta and zod-compiler share the version under test: `bun add --no-save`
+      # leaves them a second copy at the locked version from Bun 1.5.0.
+      - run: bun pm pkg set overrides.zod=${{ matrix.zod-version }} && bun install --no-save
       - name: Checks and tests
         run: |
           bun run check &
