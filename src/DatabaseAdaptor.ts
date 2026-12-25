@@ -54,8 +54,7 @@ export const normalizeIndexDefinition = (statement: string): string =>
  * database that's never queried never connects.
  */
 export type DatabaseAdaptorDriver<TDriver = any> =
-  | { driver: TDriver; lazy?: false }
-  | { driver: () => TDriver | Promise<TDriver>; lazy: true };
+  { driver: TDriver; lazy?: false } | { driver: () => TDriver | Promise<TDriver>; lazy: true };
 
 export type DatabaseAdaptorOptions<TDriver = any> = DatabaseAdaptorDriver<TDriver> & {
   debug?: boolean;

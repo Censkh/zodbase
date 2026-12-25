@@ -19,9 +19,7 @@ export const COMPILE = Symbol("zodbase.compile");
  * statement (`db.with`, `union`, `unionAll`, `exists`, `in`, `scalar`, `execute`, `compile`) takes any of them.
  */
 export type Compilable =
-  | QueryStatement
-  | { [SELECT_QUERY]: { query: SelectQuery } }
-  | { [COMPILE](adaptor: DatabaseAdaptor): Statement };
+  QueryStatement | { [SELECT_QUERY]: { query: SelectQuery } } | { [COMPILE](adaptor: DatabaseAdaptor): Statement };
 
 export const isCompilable = (value: unknown): value is Compilable =>
   value instanceof QueryStatement ||

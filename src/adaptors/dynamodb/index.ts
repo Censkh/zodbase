@@ -83,10 +83,7 @@ export type DynamoDbAdaptorOptions = DatabaseAdaptorOptions<DynamoDBClient> & {
 };
 
 export type ZodbaseDynamoDbErrorCode =
-  | "dynamodb/unsupported"
-  | "dynamodb/needs-index"
-  | "dynamodb/duplicate-key"
-  | "dynamodb/invalid-key";
+  "dynamodb/unsupported" | "dynamodb/needs-index" | "dynamodb/duplicate-key" | "dynamodb/invalid-key";
 
 export class ZodbaseDynamoDbError extends Error {
   constructor(
